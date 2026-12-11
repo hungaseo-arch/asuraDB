@@ -84,7 +84,8 @@
         }).join('') +
         '<tr class="border-t border-border" style="font-weight:600">' + td('합계') + td(fmt(t.d), 1) + td(fmt(t.q), 1) + td(fmt(t.i), 1) + td(fmt(t.u), 1) + '</tr></tbody></table>';
       if (!rows.length) html = '<div style="padding:40px;text-align:center" class="text-muted-foreground">거래 내역이 없습니다.</div>';
-      frame(name, (code ? code + ' · ' : '') + S.title + ' 월별 내역 (전체 기간) — 월을 클릭하면 인보이스별 거래내역', html, stack.length > 1);
+      frame(name, (code ? code + ' · ' : '') + S.title + ' 월별 내역 (전체 기간) — 월을 클릭하면 인보이스별 거래내역', (side === 'purchase' ? tabBar('ap') : '') + html, stack.length > 1);
+      bindTabs(side, pid, name, code);
       box().querySelectorAll('tr[data-ym]').forEach(function (tr) { tr.onclick = function () { push(function () { showInvoices(side, tr.getAttribute('data-ym'), pid, name); }); }; });
     } catch (e) { frame(name, '', '<div style="padding:40px;text-align:center;color:#dc2626">' + esc(e.message) + '</div>', stack.length > 1); }
   }
@@ -125,10 +126,67 @@
           return r;
         }).join('');
         var tl = list.reduce(function (a, v) { a.q += v.qty; a.i += v.idr; a.u += v.usd; return a; }, { q: 0, i: 0, u: 0 });
-        var h = '<div style="padding:10px 20px" class="border-b border-border"><input id="td-q" placeholder="' + (showP ? S.pname + '·' : '') + '인보이스·PO 검색…" value="' + esc(filter || '') + '" class="bg-card border border-border rounded-lg" style="padding:6px 10px;font-size:12px;width:260px"> <span class="text-muted-foreground" style="font-size:11px;margin-left:8px">' + list.length.toLocaleString() + '건 · ' + fmt(tl.q) + ' EA · ' + fmt(tl.i) + ' IDR · USD ' + fmt(tl.u) + '</span></div>' +
+        var h = '<div style="padding:10px 20px" class="border-b border-border"><input id="td-q" placeholder="' + (showP ? S.pname + '·' : '') + '인보이스·PO 검색…" value="' + esc(filter || '') + '" class="bg-card border border-border rounded-lg" style="padding:6px 10px;font-size:12px;width:260px"> <span class="text-muted-foreground" style="font-size:11px;margin-left:8px">' + list.length.toLocaleString() + '건 · ' + fmt(tl.q) + ' EA · ' + fmt(tl.i) + ' IDR · USD ' + fmt(tl.u) + '</span>' + (side === 'purchase' ? '<button id="td-gr" class="border border-border rounded-md hover:bg-accent text-primary" style="padding:3px 10px;font-size:12px;margin-left:12px">GR 입고 내역 ›</button>' : '') + '</div>' +
           '<table style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr>' + th('인보이스') + th('일자') + (showP ? th(S.pname) : '') + th('PO') + th('상태') + th('수량 (EA)', 1) + th(S.unit + ' (IDR)', 1) + th(S.unit + ' (USD)', 1) + '</tr></thead><tbody>' +
           (body || '<tr><td colspan="' + cols + '" style="padding:40px;text-align:center" class="text-muted-foreground">인보이스가 없습니다.</td></tr>') + '</tbody></table>';
         frame(title, invs.length.toLocaleString() + '건 · 인보이스를 클릭하면 품목별 라인이 펼쳐집니다', h, stack.length > 1);
+        box().querySelectorAll('tr[data-doc]').forEach(function (tr) { tr.onclick = function () { var d = box().querySelector('tr[data-lines="' + tr.getAttribute('data-doc') + '"]'); d.style.display = d.style.display === 'none' ? '' : 'none'; }; });
+        var gb = box().querySelector('#td-gr'); if (gb) gb.onclick = function () { push(function () { showGR(ym, pid, pname); }); };
+        var inp = box().querySelector('#td-q'); inp.oninput = function () { var pos = inp.selectionStart; render(inp.value); var i2 = box().querySelector('#td-q'); i2.focus(); i2.setSelectionRange(pos, pos); };
+      }
+      render('');
+    } catch (e) { frame(title, '', '<div style="padding:40px;text-align:center;color:#dc2626">' + esc(e.message) + '</div>', stack.length > 1); }
+  }
+
+  /* ── 구매: GR(입고) 내역 — sap_gr_lines (SAP 2.2 GR Detail List) ── */
+  function tabBar(active) {
+    function b(k, l) { var on = active === k; return '<button data-tab="' + k + '" class="rounded-md border ' + (on ? 'bg-primary/15 text-primary border-primary/30' : 'border-border text-muted-foreground hover:bg-accent') + '" style="padding:4px 12px;font-size:12px;font-weight:600;margin-right:6px">' + l + '</button>'; }
+    return '<div style="padding:10px 20px" class="border-b border-border">' + b('ap', 'A/P 인보이스') + b('gr', 'GR 입고') + '</div>';
+  }
+  function bindTabs(side, pid, name, code) {
+    if (side !== 'purchase') return;
+    box().querySelectorAll('button[data-tab]').forEach(function (b) {
+      b.onclick = function () {
+        var k = b.getAttribute('data-tab');
+        stack[stack.length - 1] = k === 'gr' ? function () { showPartnerGRMonths(pid, name, code); } : function () { showPartnerMonths('purchase', pid, name, code); };
+        stack[stack.length - 1]();
+      };
+    });
+  }
+  async function showPartnerGRMonths(pid, name, code) {
+    var sub = (code ? code + ' · ' : '') + 'GR 입고 월별 (SAP 2.2 GR Detail List) — 월을 클릭하면 GR 번호별 상세';
+    frame(name, sub, tabBar('gr') + '<div style="padding:40px;text-align:center" class="text-muted-foreground">불러오는 중…</div>', stack.length > 1); bindTabs('purchase', pid, name, code);
+    try {
+      var rows = await get('sap_gr_lines?select=gr_no,gr_date,rcv_qty,rcv_amt_idr&partner_id=eq.' + pid);
+      var by = {}; rows.forEach(function (r) { var m = String(r.gr_date).slice(0, 7); var o = by[m] = by[m] || { docs: {}, q: 0, i: 0 }; o.docs[r.gr_no] = 1; o.q += n(r.rcv_qty); o.i += n(r.rcv_amt_idr); });
+      var ms = Object.keys(by).sort().reverse(); var t = { d: 0, q: 0, i: 0 };
+      var html = ms.length ? '<table style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr>' + th('연월') + th('GR 건수', 1) + th('입고수량 (EA)', 1) + th('입고금액 (IDR)', 1) + '</tr></thead><tbody>' + ms.map(function (m) {
+        var o = by[m], d = Object.keys(o.docs).length; t.d += d; t.q += o.q; t.i += o.i;
+        return '<tr class="border-t border-border/50 hover:bg-accent/40" data-ym="' + m + '" style="cursor:pointer">' + td('<span class="text-primary" style="font-weight:500">' + m + '</span>') + td(fmt(d), 1) + td(fmt(o.q), 1) + td(fmt(o.i), 1) + '</tr>';
+      }).join('') + '<tr class="border-t border-border" style="font-weight:600">' + td('합계') + td(fmt(t.d), 1) + td(fmt(t.q), 1) + td(fmt(t.i), 1) + '</tr></tbody></table>' : '<div style="padding:40px;text-align:center" class="text-muted-foreground">GR 입고 내역이 없습니다. (적재 범위 2026-01 ~)</div>';
+      frame(name, sub, tabBar('gr') + html, stack.length > 1); bindTabs('purchase', pid, name, code);
+      box().querySelectorAll('tr[data-ym]').forEach(function (tr) { tr.onclick = function () { push(function () { showGR(tr.getAttribute('data-ym'), pid, name); }); }; });
+    } catch (e) { frame(name, '', '<div style="padding:40px;text-align:center;color:#dc2626">' + esc(e.message) + '</div>', stack.length > 1); }
+  }
+  async function showGR(ym, pid, pname) {
+    var title = ym + ' GR 입고' + (pname ? ' — ' + pname : '');
+    frame(title, 'GR 번호를 클릭하면 품목별 라인이 펼쳐집니다', '<div style="padding:40px;text-align:center" class="text-muted-foreground">불러오는 중…</div>', stack.length > 1);
+    try {
+      var rows = await get('sap_gr_lines?select=gr_no,gr_date,brand,card_name,sku,description,po_qty,rcv_qty,rcv_amt_idr,po_ref&gr_date=gte.' + ym + '-01&gr_date=lt.' + nextMonth(ym) + (pid ? '&partner_id=eq.' + pid : '') + '&order=gr_date.asc,gr_no.asc,sku.asc');
+      var g = {}, order = []; rows.forEach(function (r) { if (!g[r.gr_no]) { g[r.gr_no] = { no: r.gr_no, date: r.gr_date, brand: r.brand, name: r.card_name, ls: [], q: 0, i: 0 }; order.push(r.gr_no); } var o = g[r.gr_no]; o.ls.push(r); o.q += n(r.rcv_qty); o.i += n(r.rcv_amt_idr); });
+      var docs = order.map(function (k) { return g[k]; }); var showP = !pid; var cols = showP ? 6 : 5;
+      function render(filter) {
+        var f = (filter || '').toLowerCase();
+        var list = docs.filter(function (d) { return !f || (d.no + ' ' + d.name + ' ' + (d.brand || '') + ' ' + d.ls.map(function (l) { return l.sku + ' ' + (l.description || ''); }).join(' ')).toLowerCase().indexOf(f) >= 0; });
+        var tl = list.reduce(function (a, d) { a.q += d.q; a.i += d.i; return a; }, { q: 0, i: 0 });
+        var body = list.map(function (d) {
+          return '<tr class="border-t border-border/50 hover:bg-accent/40" data-doc="' + d.no + '" style="cursor:pointer">' + td('<span class="text-primary" style="font-weight:500">' + d.no + '</span>') + td(d.date) + (showP ? td(esc(d.name)) : '') + td(esc(d.brand || '—'), 0, 'color:#888;') + td(fmt(d.q), 1) + td(fmt(d.i), 1) + '</tr>' +
+            '<tr data-lines="' + d.no + '" style="display:none"><td colspan="' + cols + '" style="padding:0 12px 10px 32px" class="bg-muted/40"><table style="width:100%;border-collapse:collapse"><thead><tr>' + ['SKU', '품명', 'PO번호', 'PO수량', '입고수량', '입고금액 (IDR)'].map(function (h, k) { return '<th style="padding:4px 8px;font-size:11px;font-weight:600;text-align:' + (k < 3 ? 'left' : 'right') + '" class="text-muted-foreground">' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            d.ls.map(function (l) { return '<tr class="border-t border-border/40"><td style="padding:3px 8px;font-size:11px;font-family:monospace">' + esc(l.sku) + '</td><td style="padding:3px 8px;font-size:11px">' + esc(l.description || '') + '</td><td style="padding:3px 8px;font-size:11px;font-family:monospace">' + esc(l.po_ref || '') + '</td><td style="padding:3px 8px;font-size:11px;text-align:right">' + fmt(l.po_qty) + '</td><td style="padding:3px 8px;font-size:11px;text-align:right">' + fmt(l.rcv_qty) + '</td><td style="padding:3px 8px;font-size:11px;text-align:right">' + fmt(l.rcv_amt_idr) + '</td></tr>'; }).join('') + '</tbody></table></td></tr>';
+        }).join('');
+        var h = '<div style="padding:10px 20px" class="border-b border-border"><input id="td-q" placeholder="' + (showP ? '업체·' : '') + 'GR번호·SKU·품명 검색…" value="' + esc(filter || '') + '" class="bg-card border border-border rounded-lg" style="padding:6px 10px;font-size:12px;width:260px"> <span class="text-muted-foreground" style="font-size:11px;margin-left:8px">' + list.length.toLocaleString() + '건 · ' + fmt(tl.q) + ' EA · ' + fmt(tl.i) + ' IDR</span></div>' +
+          '<table style="width:100%;border-collapse:collapse;white-space:nowrap"><thead><tr>' + th('GR 번호') + th('입고일') + (showP ? th('업체') : '') + th('브랜드') + th('입고수량 (EA)', 1) + th('입고금액 (IDR)', 1) + '</tr></thead><tbody>' + (body || '<tr><td colspan="' + cols + '" style="padding:40px;text-align:center" class="text-muted-foreground">GR 입고 내역이 없습니다.</td></tr>') + '</tbody></table>';
+        frame(title, docs.length.toLocaleString() + '건 · GR 번호를 클릭하면 품목별 라인이 펼쳐집니다', h, stack.length > 1);
         box().querySelectorAll('tr[data-doc]').forEach(function (tr) { tr.onclick = function () { var d = box().querySelector('tr[data-lines="' + tr.getAttribute('data-doc') + '"]'); d.style.display = d.style.display === 'none' ? '' : 'none'; }; });
         var inp = box().querySelector('#td-q'); inp.oninput = function () { var pos = inp.selectionStart; render(inp.value); var i2 = box().querySelector('#td-q'); i2.focus(); i2.setSelectionRange(pos, pos); };
       }

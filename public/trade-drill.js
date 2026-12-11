@@ -229,4 +229,21 @@
     });
   });
   mo.observe(document.body, { childList: true, subtree: true });
+
+  /* 주소로 바로 진입(#/databases?tab=sales&q=…)하면 거래 현황이 로드되지 않고 빈 표로 남는 문제를 보정:
+     빈 표 + 기간 목록 없음이 감지되면 반대편 탭을 눌렀다 돌아와 로드를 유도한다(최대 2회). */
+  var kick = 0;
+  setInterval(function () {
+    if (kick >= 2) return;
+    var m = location.hash.match(/tab=(sales|purchase)/); if (!m) return;
+    var main = document.querySelector('main'); if (!main) return;
+    var t = main.innerText;
+    if (t.indexOf('거래 집계 표') < 0 || t.indexOf('불러오는 중') >= 0 || t.indexOf('데이터가 없습니다') < 0) return;
+    if (main.querySelector('select option')) return;
+    var btns = Array.prototype.slice.call(main.querySelectorAll('button'));
+    var cur = m[1] === 'sales' ? '판매 현황' : '구매 현황', other = m[1] === 'sales' ? '구매 현황' : '판매 현황';
+    var bo = btns.filter(function (b) { return b.textContent.trim() === other; })[0], bc = btns.filter(function (b) { return b.textContent.trim() === cur; })[0];
+    if (!bo || !bc) return;
+    kick++; bo.click(); setTimeout(function () { bc.click(); }, 1500);
+  }, 2500);
 })();

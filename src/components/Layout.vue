@@ -4,7 +4,7 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import {
   Home, Search, BrainCircuit, ClipboardList, BarChart3, Ship, Percent, Store,
   FolderOpen, Package, RefreshCw, LogOut, Scale, Gauge, BookMarked, Wallet, ScanSearch, Menu,
-  MapPin, Clock, FileText, History, KeyRound, UserCog,
+  MapPin, Clock, FileText, History, KeyRound, UserCog, GraduationCap,
 } from 'lucide-vue-next';
 import { signOut } from '@/lib/auth';
 import AsuraLogo from '@/components/icons/AsuraLogo.vue';
@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { API_BASE, LAUNCHER_BASE, IS_HOST } from '@/lib/api';
 import { SB_URL, sbHeaders, supabase } from '@/lib/supabase';
 import { wibDate } from '@/lib/datetime';
+import { canUseEiaStudy } from '@/lib/eiaStudy';
 import Button from '@/components/ui/Button.vue';
 
 interface NavItem {
@@ -23,6 +24,7 @@ interface NavItem {
   badge: string | null;
   exact?: boolean;
   adminOnly?: boolean;
+  eiaOnly?: boolean;
 }
 
 const router = useRouter();
@@ -130,11 +132,22 @@ const ALL_NAV_GROUPS: NavGroup[] = [
       { to: '/seo-docs', icon: BookMarked, label: '개인자료 — 관심사항', short: 'SEO', badge: null },
     ],
   },
+  {
+    // 본인 계정에만 보인다(canUseEiaStudy) — 항목이 하나라 드롭다운 없이 바로 이동
+    key: 'eia', label: '환평준비',
+    items: [
+      { to: '/eia-study', icon: GraduationCap, label: '환평준비', short: '환평', badge: null, eiaOnly: true },
+    ],
+  },
 ];
 
-const NAV_GROUPS: NavGroup[] = ALL_NAV_GROUPS.map(g => ({
-  ...g, items: g.items.filter(i => !i.adminOnly || auth === 'super_admin'),
-}));
+// 세션 확인이 비동기라 처음에는 숨기고, 확인된 뒤에만 메뉴를 보인다
+const eiaAllowed = ref(false);
+void supabase.auth.getSession().then(({ data }) => { eiaAllowed.value = canUseEiaStudy(data.session); });
+
+const NAV_GROUPS = computed<NavGroup[]>(() => ALL_NAV_GROUPS.map(g => ({
+  ...g, items: g.items.filter(i => (!i.adminOnly || auth === 'super_admin') && (!i.eiaOnly || eiaAllowed.value)),
+})).filter(g => g.items.length));
 
 // 고객 전용(distributor/end_user)은 견적서 + 가격비교만 평면 노출 (그룹 없음)
 const quoteOnlyItems: NavItem[] = [

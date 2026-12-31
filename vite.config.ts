@@ -1,7 +1,33 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+
+// '환평준비' 탭의 개인 자료(scripts/build_eia_study.py 결과)를 개발 서버에서만 제공한다.
+// 저장소가 공개라 자료는 저장소 밖에 있고, 빌드 결과에는 들어가지 않는다(apply: 'serve').
+// 서버가 '::' 로 열려 같은 망의 다른 기기도 접속할 수 있으므로 이 경로는 본인 PC 에서만 응답한다.
+function eiaStudyDev(): Plugin {
+  const dir = process.env.EIA_STUDY_DIR ?? path.join(os.homedir(), '.asuradb-eia');
+  const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+  return {
+    name: 'eia-study-dev',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/asuraDB/__eia', (req, res) => {
+        const name = (req.url ?? '').split('?')[0];
+        const allowed = name === '/study.json' || /^\/sum\/ep\d\d\.html$/.test(name);
+        const file = path.join(dir, name);
+        res.setHeader('Cache-Control', 'no-store');
+        if (!LOOPBACK.has(req.socket.remoteAddress ?? '')) { res.statusCode = 403; res.end(); return; }
+        if (!allowed || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
+        res.setHeader('Content-Type', `${name.endsWith('.json') ? 'application/json' : 'text/html'}; charset=utf-8`);
+        fs.createReadStream(file).pipe(res);
+      });
+    },
+  };
+}
 
 export default defineConfig({
   base: '/asuraDB/',
@@ -12,6 +38,7 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
+    eiaStudyDev(),
   ],
   resolve: {
     alias: {

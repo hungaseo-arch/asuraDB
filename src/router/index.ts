@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-rou
 import Layout from '@/components/Layout.vue';
 import { supabase } from '@/lib/supabase';
 import { syncRoleFromSession } from '@/lib/auth';
+import { canUseEiaStudy } from '@/lib/eiaStudy';
 import { pushRecent } from '@/lib/recent';
 
 const routes: RouteRecordRaw[] = [
@@ -129,6 +130,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'SEO자료', scope: 'personal', desc: '개인 자료·참고 문서 게시판' },
       },
       {
+        // 본인 계정 전용 — 접근 판정은 lib/eiaStudy.ts 한 곳. 자료는 저장소·번들에 두지 않는다
+        path: 'eia-study',
+        name: 'eia-study',
+        component: () => import('@/views/EiaStudy.vue'),
+        meta: { title: '환평준비', desc: '개인 학습 관리', eiaOnly: true },
+      },
+      {
         path: 'databases',
         name: 'databases',
         component: () => import('@/views/Databases.vue'),
@@ -207,6 +215,8 @@ router.beforeEach(async (to) => {
   if (!isPrivileged && !to.meta.public && !customerAllowed) return '/quote';
   // 관리자 전용 화면(사용자 관리) — staff 도 차단. 서버(Edge Function)에서도 다시 검증한다.
   if (to.meta.adminOnly && role !== 'super_admin') return '/home';
+  // 본인 계정 전용 화면 — 역할 캐시가 아니라 세션의 app_metadata 로 판정한다.
+  if (to.meta.eiaOnly && !canUseEiaStudy(data.session)) return '/home';
 });
 
 // 최근 방문 페이지 기록 (Command Palette용) + 문서 제목 갱신

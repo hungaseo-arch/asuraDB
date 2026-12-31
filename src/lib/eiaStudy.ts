@@ -1,0 +1,91 @@
+import type { Session } from '@supabase/supabase-js';
+
+/**
+ * '환평준비' 탭의 접근 판정과 자료 읽기.
+ *
+ * 저장소와 배포본이 공개라서 학습 자료·일정·계정 식별값을 코드에 두지 않는다.
+ *   - 접근: 계정의 app_metadata.eia_study === true (user_metadata 는 본인이 바꿀 수 있어 쓰지 않는다).
+ *     개발 서버에서는 super_admin 도 허용한다.
+ *   - 자료: 개발 서버는 vite.config.ts 의 eiaStudyDev, 배포본은 비공개 저장소 연결 전이라 안내만 한다.
+ */
+export function canUseEiaStudy(session: Session | null): boolean {
+  const meta = session?.user.app_metadata as Record<string, unknown> | undefined;
+  return meta?.eia_study === true || (import.meta.env.DEV && meta?.role === 'super_admin');
+}
+
+export interface Question { code: string; min: number; points: number; tag: string; text: string }
+export interface Rubric { code: string; basis: string | null; rows: { points: number; what: string }[] }
+export interface Check { when: string; code: string; first: string; heads: string; basis: string }
+export interface SheetDay {
+  no: number; date: string; subject: string;
+  steps: { name: string; min: number }[];
+  warm: string; talk: string; quote: string | null; pick: string[];
+  questions: Question[]; rubrics: Rubric[]; refs: string[][] | null; checks: Check[]; line: string;
+}
+export interface MapRow {
+  scope: string; topic: string; see: string; items: number[]; cards: number[]; gap: string; blank: boolean;
+}
+export interface SubjectMap {
+  subject: string; period: number; time: string; center: string; first: string; path: string; rows: MapRow[];
+}
+export interface Episode {
+  ep: string; name: string; summary: boolean; audio: string | null; date: string | null; items: number[];
+}
+export interface EiaStudy {
+  builtAt: string;
+  vault: string;
+  paths: Record<'plan' | 'weeks' | 'sheet' | 'items' | 'cards' | 'extra' | 'exams', string>;
+  plan: {
+    exam: { round: string; date: string; rows: { item: string; when: string }[]; notes: string[]; url: string | null };
+    span: { from: string; to: string; days: number; hours: number };
+    phases: { no: number; name: string; from: string; to: string; hours: number; body: string[] }[];
+    events: { days: string[]; phase: number; label: string; goal: string | null }[];
+    laws: { date: string; week: boolean; what: string }[];
+    audio: { date: string; ep: string }[];
+    daily: { name: string; min: number }[];
+    weekdays: string[];
+  };
+  weeks: { no: number; from: string; to: string; phase: number; plan: string; done: boolean; rate: string }[];
+  sheet: SheetDay[];
+  reviews: { due: string; step: number; from: string; subject: string; codes: string[] }[];
+  reviewSteps: number[];
+  maps: SubjectMap[];
+  items: { no: number; title: string; ep: number }[];
+  cards: { no: number; title: string }[];
+  episodes: Episode[];
+}
+
+const DEV_BASE = `${import.meta.env.BASE_URL}__eia`;
+
+export async function loadEiaStudy(): Promise<EiaStudy> {
+  if (!import.meta.env.DEV) {
+    throw new Error('운영 연결 전입니다. 지금은 본인 PC의 개발 서버에서만 자료를 볼 수 있습니다.');
+  }
+  const res = await fetch(`${DEV_BASE}/study.json`);
+  if (res.status === 404) throw new Error('자료 사본이 없습니다. scripts/build_eia_study.py 를 먼저 실행해 주세요.');
+  if (!res.ok) throw new Error(`자료 사본을 읽지 못했습니다. (${res.status})`);
+  return await res.json() as EiaStudy;
+}
+
+export const summaryUrl = (ep: string) => `${DEV_BASE}/sum/${ep}.html`;
+
+export const obsidianUrl = (vault: string, path: string) =>
+  `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(path.replace(/\.md$/, ''))}`;
+
+// ── 날짜('YYYY-MM-DD' 문자열) 계산 — 하루 경계는 이미 WIB 로 정해진 값이라 UTC 자정으로만 센다 ──
+const toMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
+
+export const daysBetween = (from: string, to: string) => Math.round((toMs(to) - toMs(from)) / 86400000);
+
+export function addDays(d: string, n: number): string {
+  const t = new Date(toMs(d) + n * 86400000);
+  const p = (v: number) => String(v).padStart(2, '0');
+  return `${t.getUTCFullYear()}-${p(t.getUTCMonth() + 1)}-${p(t.getUTCDate())}`;
+}
+
+/** 0=월 … 6=일 */
+export const weekdayIndex = (d: string) => (new Date(toMs(d)).getUTCDay() + 6) % 7;
+export const weekdayName = (d: string) => '월화수목금토일'[weekdayIndex(d)];
+
+/** '1/4(월)' */
+export const shortDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}(${weekdayName(d)})`;

@@ -11,6 +11,9 @@ import os from 'node:os';
 function eiaStudyDev(): Plugin {
   const dir = process.env.EIA_STUDY_DIR ?? path.join(os.homedir(), '.asuradb-eia');
   const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+  // 외부 사이트가 자기 도메인을 127.0.0.1 로 돌려 읽어 가는 것(DNS rebinding)을 막는다.
+  // 이 미들웨어는 Vite 의 host 검사보다 먼저 실행되므로 여기서 직접 확인한다.
+  const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
   return {
     name: 'eia-study-dev',
     apply: 'serve',
@@ -20,7 +23,10 @@ function eiaStudyDev(): Plugin {
         const allowed = name === '/study.json' || /^\/sum\/ep\d\d\.html$/.test(name);
         const file = path.join(dir, name);
         res.setHeader('Cache-Control', 'no-store');
-        if (!LOOPBACK.has(req.socket.remoteAddress ?? '')) { res.statusCode = 403; res.end(); return; }
+        const site = req.headers['sec-fetch-site'];
+        const local = LOOPBACK.has(req.socket.remoteAddress ?? '') && LOCAL_HOST.test(req.headers.host ?? '')
+          && (site === undefined || site === 'same-origin' || site === 'none');
+        if (!local) { res.statusCode = 403; res.end(); return; }
         if (!allowed || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
         res.setHeader('Content-Type', `${name.endsWith('.json') ? 'application/json' : 'text/html'}; charset=utf-8`);
         fs.createReadStream(file).pipe(res);

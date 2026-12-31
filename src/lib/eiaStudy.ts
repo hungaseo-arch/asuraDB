@@ -1,4 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase';
+import { errMsg } from '@/lib/utils';
 
 /**
  * '환평준비' 탭의 접근 판정과 자료 읽기.
@@ -6,7 +8,8 @@ import type { Session } from '@supabase/supabase-js';
  * 저장소와 배포본이 공개라서 학습 자료·일정·계정 식별값을 코드에 두지 않는다.
  *   - 접근: 계정의 app_metadata.eia_study === true (user_metadata 는 본인이 바꿀 수 있어 쓰지 않는다).
  *     개발 서버에서는 super_admin 도 허용한다.
- *   - 자료: 개발 서버는 vite.config.ts 의 eiaStudyDev, 배포본은 비공개 저장소 연결 전이라 안내만 한다.
+ *   - 자료: 개발 서버는 vite.config.ts 의 eiaStudyDev, 배포본은 비공개 버킷 `eia-study`
+ *     (supabase/migrations/storage_eia_study_private.sql). 올리는 것은 scripts/build_eia_study.py --upload.
  */
 export function canUseEiaStudy(session: Session | null): boolean {
   const meta = session?.user.app_metadata as Record<string, unknown> | undefined;
@@ -56,18 +59,41 @@ export interface EiaStudy {
 }
 
 const DEV_BASE = `${import.meta.env.BASE_URL}__eia`;
+const BUCKET = 'eia-study';
 
-export async function loadEiaStudy(): Promise<EiaStudy> {
-  if (!import.meta.env.DEV) {
-    throw new Error('운영 연결 전입니다. 지금은 본인 PC의 개발 서버에서만 자료를 볼 수 있습니다.');
+/** 자료 파일 하나를 읽는다 — 개발 서버는 로컬 사본, 배포본은 비공개 버킷(읽기 권한은 RLS 가 판정). */
+async function readFile(name: string): Promise<string> {
+  if (import.meta.env.DEV) {
+    const res = await fetch(`${DEV_BASE}/${name}`);
+    if (res.status === 404) throw new Error('자료 사본이 없습니다. scripts/build_eia_study.py 를 먼저 실행해 주세요.');
+    if (!res.ok) throw new Error(`자료 사본을 읽지 못했습니다. (${res.status})`);
+    return res.text();
   }
-  const res = await fetch(`${DEV_BASE}/study.json`);
-  if (res.status === 404) throw new Error('자료 사본이 없습니다. scripts/build_eia_study.py 를 먼저 실행해 주세요.');
-  if (!res.ok) throw new Error(`자료 사본을 읽지 못했습니다. (${res.status})`);
-  return await res.json() as EiaStudy;
+  const { data, error } = await supabase.storage.from(BUCKET).download(name);
+  if (error || !data) throw new Error('자료를 읽지 못했습니다. 로그아웃한 뒤 다시 로그인해 주세요.');
+  return data.text();
 }
 
-export const summaryUrl = (ep: string) => `${DEV_BASE}/sum/${ep}.html`;
+export async function loadEiaStudy(): Promise<EiaStudy> {
+  return JSON.parse(await readFile('study.json')) as EiaStudy;
+}
+
+/** 요약서를 새 탭에 연다. 비공개 파일이라 주소로 바로 열 수 없어 내용을 받아 Blob 으로 띄운다. */
+export async function openSummary(ep: string): Promise<void> {
+  // 팝업 차단을 피하려고 클릭 직후 빈 탭부터 연다
+  const tab = window.open('', '_blank');
+  if (!tab) return;
+  tab.opener = null;
+  tab.document.title = `${ep} 요약서`;
+  tab.document.body.textContent = '불러오는 중…';
+  try {
+    const url = URL.createObjectURL(new Blob([await readFile(`sum/${ep}.html`)], { type: 'text/html;charset=utf-8' }));
+    tab.location.replace(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (e) {
+    tab.document.body.textContent = errMsg(e);
+  }
+}
 
 export const obsidianUrl = (vault: string, path: string) =>
   `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(path.replace(/\.md$/, ''))}`;

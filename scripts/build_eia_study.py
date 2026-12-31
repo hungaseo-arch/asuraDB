@@ -4,7 +4,10 @@
 이 저장소는 공개라서 학습 자료·일정은 여기에 두지 않는다. 결과는 저장소 밖
 (기본 ~/.asuradb-eia)에 쓰고, 개발 서버(vite.config.ts 의 eiaStudyDev)가 그 폴더를 읽는다.
 
-    EIA_VAULT="<노트 폴더>" python3 scripts/build_eia_study.py [--out DIR]
+    EIA_VAULT="<노트 폴더>" python3 scripts/build_eia_study.py [--out DIR] [--upload]
+
+--upload 는 결과를 비공개 버킷 eia-study 에 올린다(배포본이 읽는 곳). 접속 정보는 환경변수나
+--env 로 지정한 .env 의 SUPABASE_URL · SUPABASE_SERVICE_KEY 를 쓴다.
 
 원본 형식이 바뀌어 건수가 어긋나면 결과를 쓰지 않고 중단한다.
 """
@@ -17,6 +20,7 @@ import re
 import shutil
 import sys
 import unicodedata
+import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -31,6 +35,28 @@ def nfc(s: str) -> str:
 def need(ok: object, msg: str) -> None:
     if not ok:
         sys.exit(f"중단: {msg}")
+
+
+def upload(out: Path, env: Path | None) -> None:
+    """study.json 과 요약서를 비공개 버킷에 덮어쓴다. study.json 은 마지막에 올려 목록이 파일보다 앞서지 않게 한다."""
+    text = env.expanduser().read_text(encoding="utf-8") if env else ""
+
+    def cred(k: str) -> str:
+        m = re.search(rf"^{k}=(.+)$", text, re.M)
+        return os.environ.get(k) or (m[1].strip().strip("\"'") if m else "")
+
+    base, key = cred("SUPABASE_URL").rstrip("/"), cred("SUPABASE_SERVICE_KEY")
+    need(base.startswith("https://") and key, "SUPABASE_URL · SUPABASE_SERVICE_KEY 필요(--env)")
+    files = [*sorted((out / "sum").glob("ep??.html")), out / "study.json"]
+    for f in files:
+        kind = "application/json" if f.suffix == ".json" else "text/html"
+        req = urllib.request.Request(
+            f"{base}/storage/v1/object/eia-study/{f.relative_to(out).as_posix()}", data=f.read_bytes(), method="POST",
+            headers={"Authorization": f"Bearer {key}", "apikey": key, "Content-Type": f"{kind}; charset=utf-8",
+                     "Cache-Control": "no-cache", "x-upsert": "true"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            need(r.status == 200, f"업로드 {f.name} ({r.status})")
+    print(f"업로드 {len(files)}개")
 
 
 def plain(s: str) -> str:
@@ -327,6 +353,8 @@ def parse_map(text: str) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--vault", default=os.environ.get("EIA_VAULT"))
+    ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--env", type=Path)
     ap.add_argument("--out", default=os.environ.get("EIA_STUDY_DIR", "~/.asuradb-eia"))
     a = ap.parse_args()
     need(a.vault, "EIA_VAULT 또는 --vault 로 노트 폴더를 지정하세요")
@@ -390,6 +418,8 @@ def main() -> None:
     print(f"완료 {target}\n단계 {len(plan['phases'])} · 주차 {len(weeks)} · 모의·점검 {len(plan['events'])} · 법령 {len(plan['laws'])} · "
           f"실행지 {len(sheet)}일 · 복습 {len(data['reviews'])} · 지도 {len(maps)}장 {sum(len(m['rows']) for m in maps)}행(보강 {gaps}) · "
           f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 음원 {sum(bool(e['audio']) for e in episodes)}")
+    if a.upload:
+        upload(out, a.env)
 
 
 if __name__ == "__main__":

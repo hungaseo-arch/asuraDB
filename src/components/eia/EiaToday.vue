@@ -6,7 +6,7 @@ import Button from '@/components/ui/Button.vue';
 import Badge from '@/components/ui/Badge.vue';
 import { cn } from '@/lib/utils';
 import {
-  addDays, daysBetween, obsidianUrl, shortDay, summaryUrl, weekdayIndex, weekdayName, type EiaStudy,
+  addDays, daysBetween, obsidianUrl, openSummary, shortDay, weekdayIndex, weekdayName, type EiaStudy,
 } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy; date: string; today: string }>();
@@ -143,7 +143,7 @@ const chip = (on: boolean) => cn('rounded-md border px-3 py-1.5 text-sm transiti
           <dt class="text-xs text-muted-foreground">음원 {{ episode.ep }}</dt>
           <dd class="flex gap-3">
             <a v-if="episode.audio" :href="obsidianUrl(data.vault, episode.audio)" class="text-primary hover:underline">듣기</a>
-            <a v-if="episode.summary" :href="summaryUrl(episode.ep)" target="_blank" rel="noopener" class="text-primary hover:underline">요약서</a>
+            <button v-if="episode.summary" type="button" class="text-primary hover:underline" @click="openSummary(episode.ep)">요약서</button>
           </dd>
         </div>
       </dl>

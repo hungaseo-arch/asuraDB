@@ -4,7 +4,7 @@ import { computed, ref } from 'vue';
 import { ChevronDown } from 'lucide-vue-next';
 import Badge from '@/components/ui/Badge.vue';
 import { cn } from '@/lib/utils';
-import { obsidianUrl, shortDay, summaryUrl, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
+import { obsidianUrl, openSummary, shortDay, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy }>();
 
@@ -86,7 +86,7 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
                   <ul class="space-y-1 rounded-lg bg-secondary px-3 py-2">
                     <li v-for="n in r.items" :key="`i${n}`" class="flex items-baseline justify-between gap-3">
                       <span>{{ n }}. {{ itemOf(n).title }}</span>
-                      <a :href="summaryUrl(epTag(itemOf(n).ep))" target="_blank" rel="noopener" class="shrink-0 text-xs text-primary hover:underline">{{ epTag(itemOf(n).ep) }} 요약서</a>
+                      <button type="button" class="shrink-0 text-xs text-primary hover:underline" @click="openSummary(epTag(itemOf(n).ep))">{{ epTag(itemOf(n).ep) }} 요약서</button>
                     </li>
                     <li v-for="n in r.cards" :key="`c${n}`" class="flex items-baseline justify-between gap-3">
                       <span>카드 {{ n }}. {{ cardOf(n).title }}</span>
@@ -116,7 +116,7 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
               <p class="text-xs text-muted-foreground">{{ numbers(e.items) }}번<template v-if="e.date"> · 청취일 {{ shortDay(e.date) }}</template></p>
             </div>
             <p class="flex shrink-0 gap-3">
-              <a v-if="e.summary" :href="summaryUrl(e.ep)" target="_blank" rel="noopener" class="text-primary hover:underline">요약서</a>
+              <button v-if="e.summary" type="button" class="text-primary hover:underline" @click="openSummary(e.ep)">요약서</button>
               <a v-if="e.audio" :href="link(e.audio)" class="text-primary hover:underline">듣기</a>
             </p>
           </li>

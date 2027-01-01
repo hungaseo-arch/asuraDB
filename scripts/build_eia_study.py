@@ -385,12 +385,19 @@ h1{color:#174332;font-size:24px;line-height:1.35;margin:0 0 12px}
 h2{background:#174332;color:#fff;font-size:17px;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
 h3{color:#174332;font-size:16px;margin:20px 0 6px}b{color:#174332}a{color:#174332}
 ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li>ul,li>ol{margin:2px 0 6px}
+li.n{list-style:none;text-indent:-1.3em}li.n>ul,li.n>ol,li.n a.r{text-indent:0}
 blockquote{margin:8px 0;padding:8px 14px;background:#eef2ef;border-left:4px solid #174332}
 .t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{border:1px solid #d5dcd7;padding:6px 9px;vertical-align:top;text-align:left}th{background:#f4f6f4;color:#174332}
 code{background:#eef2ef;padding:1px 4px}pre{background:#eef2ef;padding:10px 14px;overflow-x:auto}hr{border:0;border-top:1px solid #d5dcd7;margin:20px 0}
-.src{color:#6b756f;font-size:12px}nav{columns:2;column-gap:28px;font-size:14px;margin:8px 0 4px}nav a{display:block;padding:3px 0;break-inside:avoid}
-@media(max-width:640px){body{margin:0;padding:18px 16px}nav{columns:1}}
+.src{color:#6b756f;font-size:12px}
+.ask{margin:12px 0 14px;padding:11px 15px;border:1px solid #9fb5a8;border-radius:8px;background:#eef2ef}.ask b{display:block;font-size:12px}.ask p{margin:2px 0 0;font-weight:600}.ask .src{font-weight:400}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 8px}
+nav a{display:block;padding:11px 13px;border:1px solid #cbd6cf;border-radius:8px;background:#fff;text-decoration:none;font-size:14px;line-height:1.5;color:#222;break-inside:avoid}
+nav a:hover{background:#eef2ef;border-color:#174332}nav a:focus-visible{outline:2px solid #174332;outline-offset:2px}
+nav i{display:block;font-style:normal;font-size:12px;font-weight:700;color:#4a6b5b}nav b{display:block}nav small{display:block;margin-top:3px;font-size:12px;color:#5b665f}
+a.r{display:inline-block;padding:2px 5px;border-radius:4px;font-weight:600;text-underline-offset:3px}a.r:hover,a.r:focus-visible{background:#dfe9e3}
+@media(max-width:640px){a.r{padding:5px 7px}body{margin:0;padding:18px 16px}nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}nav a{padding:10px 11px}}
 @media print{html{background:#fff}body{margin:0;padding:0;box-shadow:none;max-width:none}}
 """
 
@@ -404,6 +411,23 @@ def inline(s: str) -> str:
     s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
     # 답안 뼈대 카드의 근거 표시([법 L12]) 는 옅게
     return re.sub(r"(\[(?:법|령|규|별|규별) L[^\]]+\])", r'<span class="src">\1</span>', s)
+
+
+# 항목 글이 스스로 번호로 시작하는 경우. 날짜(2026. 9. 1.)와 수치(25점 …)는 뺀다
+NUMBERED = re.compile(
+    r"\**(?:[①-⑳㉑-㉟⑴-⒇]"  # ①
+    r"|(?:\((?:\d{1,2}|[가-하])\)|\d{1,2}(?:-[가-하\d])?[.)]|[가-하][.)]|[A-Z][.)])\s+(?!\d+\.)"  # 1. 1) (1) 2-가) 가. A.
+    r"|(?:제\d+[조항호](?:의\d+)?|\d{1,3}호(?:의\d+)?|[가-하]목)(?:제\d+[항호](?:의\d+)?|[·~]?[가-하]목)*(?=[\s(]|$))"  # 제9조제1항 · 1호 · 가목
+)
+
+
+def nav_card(href: str, label: str) -> str:
+    """목차의 박스 카드 하나: 번호 / 제목 / 끝 괄호나 '—' 뒤의 덧붙임."""
+    no, name = re.fullmatch(r"((?:카드 )?\d+)\. (.+)", label).groups()
+    name = name.replace("·", "&#8288;·")  # 가운뎃점이 줄 맨 앞에 오지 않게
+    m = re.fullmatch(r"(.+?)(?:\(([^()]+)\)| — (.+))", name)
+    sub = f"<small>{m[2] or m[3]}</small>" if m else ""
+    return f'<a href="{href}"><i>{no}</i><b>{m[1] if m else name}</b>{sub}</a>'
 
 
 def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = False) -> str:
@@ -441,7 +465,11 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             tbl = []
         li = re.match(r"( *)([-*]|\d+\.) (.+)", line)
         h = re.match(r"(#{1,4}) (.+)", line)
-        if li:
+        ask = re.fullmatch(r"- 출제 유형 : (.+)", line)
+        if ask:
+            close()
+            body.append(f'<div class="ask"><b>출제 유형</b><p>{inline(ask[1])}</p></div>')
+        elif li:
             depth, kind = len(li[1]), "ul" if li[2] in "-*" else "ol"
             close(depth)
             if stack and stack[-1][0] == depth and stack[-1][1] != kind:
@@ -451,7 +479,8 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             else:
                 body.append(f"<{kind}>")
                 stack.append((depth, kind))
-            num = f' value="{li[2][:-1]}"' if kind == "ol" else ""
+            # 번호가 있으면 글머리표를 빼고 그 자리에 번호를 둔다(번호와 글머리표 중 하나만)
+            num = f' value="{li[2][:-1]}"' if kind == "ol" else ' class="n"' if NUMBERED.match(li[3]) else ""
             body.append(f"<li{num}>{inline(li[3])}")
         elif h:
             close()
@@ -461,7 +490,8 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             n = re.match(anchor, h[2]) if anchor and lv == 2 else None
             if n:
                 attr = f' id="{prefix}{n[1]}"'
-                links.append(f'<a href="#{prefix}{n[1]}">{label}</a>')
+                if nav:
+                    links.append(nav_card(f"#{prefix}{n[1]}", label))
             body.append(f"<h{lv}{attr}>{label}</h{lv}>")
             if lv == 1 and nav:
                 body.append("<!--nav-->")
@@ -482,6 +512,45 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
     page = "".join(body).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f"<nav>{''.join(links)}</nav>")
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{html.escape(title)}</title><style>{DOC_CSS}</style></head><body>{page}</body></html>")
+
+
+def link(target: str, label: str, at: str = "", tip: str = "") -> str:
+    """다른 자료로 가는 링크. 'eia:' 는 탭(src/lib/eiaStudy.ts)이 문서를 열 때 탭 주소로 바꾼다."""
+    at = f"&amp;at={at}" if at else ""
+    tip = f' title="{html.escape(tip)}"' if tip else ""
+    return f'<a class="r" href="eia:{target}{at}" target="_blank" rel="noopener"{tip}>{label}</a>'
+
+
+# 다른 문서를 가리키는 이름. 앞은 글 속 어디서나, 뒤는 표 칸 전체가 그 이름일 때만 링크로 바꾼다
+NAMES = {"학습계획 v4": "plan", "핵심카드 20장": "cards", "보강 5개 분야 핵심자료": "extra", "제1~28회_필기_출제지도": "exams"}
+CELLS = {"답안작성기준": "open=doc/answer", "과목 지도": "tab=materials", "100선 요약서": "open=doc/items",
+         "보강 5개 분야": "open=doc/extra", "실행지": "open=doc/sheet"}
+
+
+def link_refs(page: str, me: str, where: dict[str, dict[int, tuple[str, str, str]]]) -> str:
+    """본문의 '100선 5·75', '카드 3', '보강5 §1·2' 번호와 자료 이름을 링크로 바꾼다. 제목·코드·기존 링크는 그대로 둔다."""
+    rx = re.compile(r"(100선 |카드 |보강5 §)(\d+(?:[~·]\d+)*)(?![\d장항])|" + "|".join(map(re.escape, NAMES)))
+
+    def one(kind: str, n: str) -> str:
+        hit = where[kind].get(int(n))
+        return link(hit[0], n, hit[1], hit[2]) if hit else n
+
+    def sub(m: re.Match) -> str:
+        if m[1]:
+            return m[1] + re.sub(r"\d+", lambda n: one(m[1], n[0]), m[2])
+        return m[0] if NAMES[m[0]] == me else link(f"open=doc/{NAMES[m[0]]}", m[0])
+
+    out, skip = [], ""
+    for part in re.split(r"(<[^>]+>)", page):
+        tag = re.match(r"<(/?)(\w+)", part)
+        if tag and not skip and not tag[1] and tag[2] in ("title", "style", "a", "pre", "code", "h1", "h2", "h3", "h4"):
+            skip = tag[2]
+        elif tag and tag[1] and tag[2] == skip:
+            skip = ""
+        elif not tag and not skip:
+            part = link(CELLS[part], part) if part in CELLS else rx.sub(sub, part)
+        out.append(part)
+    return "".join(out)
 
 
 def main() -> None:
@@ -548,9 +617,22 @@ def main() -> None:
         **{f"law{k}": to_html(v.read(p)) for k, p in law_ps.items()},
     }
     laws = {k: re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1] for k in law_ps}
+    extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
+    where = {
+        "100선 ": {n: (f"open=sum/ep{i['ep']:02d}", f"q{n}", i["title"]) for n, i in items.items()},
+        "카드 ": {n: ("open=doc/cards", f"c{n}", t) for n, t in cards.items()},
+        "보강5 §": {n: ("open=doc/extra", f"s{n}", t) for n, t in extra.items()},
+    }
+    for name in pages.keys() - {"sheet"}:        # 실행지는 인쇄용 원본 그대로
+        pages[name] = link_refs(pages[name], name, where)
+    # 시작 기준의 날짜 → 그날의 '오늘' 화면, 100선 목차의 제목 → 그 문항
+    pages["start"] = re.sub(r"(?<=<td>)\d{4}-\d\d-\d\d(?=</td>)", lambda m: link(f"d={m[0]}", m[0]), pages["start"])
+    pages["items"] = re.sub(r'(<li value="(\d+)">)<b>(.+?)</b>',
+                            lambda m: m[1] + link(where["100선 "][int(m[2])][0], m[3], f"q{m[2]}"), pages["items"])
+    need(pages["items"].count("open=sum/") >= 100, "100선 목차의 문항 링크")
+    need(pages["start"].count('href="eia:d=') == len(start["days"]), "시작 기준의 날짜 링크")
     for name, page in pages.items():
         (docs / f"{name}.html").write_text(page, encoding="utf-8")
-    extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
     refs = [*start["prep"], *start["days"]]
     need(all(n in extra for m in maps for r in m["rows"] for n in r["extra"]), "지도의 보강 분야 번호")
     need(all(k in laws for x in [refs, *(m["rows"] for m in maps)] for r in x for k in r["laws"]), "법령 요약 기호")

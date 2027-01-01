@@ -8,7 +8,7 @@ import DataState from '@/components/ui/DataState.vue';
 import EiaToday from '@/components/eia/EiaToday.vue';
 import EiaPlan from '@/components/eia/EiaPlan.vue';
 import EiaMaterials from '@/components/eia/EiaMaterials.vue';
-import { loadEiaStudy, type EiaStudy } from '@/lib/eiaStudy';
+import { loadEiaStudy, openFromLink, type EiaStudy } from '@/lib/eiaStudy';
 import { formatWibShort, wibDate } from '@/lib/datetime';
 import { cn, errMsg } from '@/lib/utils';
 
@@ -44,6 +44,7 @@ async function load() {
   error.value = null;
   today.value = wibDate();
   try {
+    if (await openFromLink(route.query.open, route.query.at)) return;
     data.value = await loadEiaStudy();
   } catch (e) {
     data.value = null;

@@ -87,6 +87,22 @@ export async function loadEiaStudy(): Promise<EiaStudy> {
   return JSON.parse(await readFile('study.json')) as EiaStudy;
 }
 
+/** 자료를 받아 Blob 주소로 만든다. 문서 속 'eia:' 링크(빌더의 link())는 이 탭의 주소로 바꾼다. */
+async function pageUrl(name: string, anchor?: string): Promise<string> {
+  const app = `${location.origin}${import.meta.env.BASE_URL}#/eia-study?`;
+  const html = (await readFile(`${name}.html`)).split('href="eia:').join(`href="${app}`);
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return anchor ? `${url}#${anchor}` : url;
+}
+
+/** 문서 속 링크(?open=doc/cards&at=c5)로 들어온 탭을 그 자료로 바꾼다. 링크 형식이 아니면 false. */
+export async function openFromLink(open: unknown, at: unknown): Promise<boolean> {
+  if (typeof open !== 'string' || !/^(doc|sum)\/\w+$/.test(open)) return false;
+  location.replace(await pageUrl(open, typeof at === 'string' && /^\w+$/.test(at) ? at : undefined));
+  return true;
+}
+
 /** 비공개 파일을 새 탭에 연다. 주소로 바로 열 수 없어 내용을 받아 Blob 으로 띄우고, anchor 가 있으면 그 위치로 간다. */
 async function openPage(name: string, title: string, anchor?: string): Promise<void> {
   // 팝업 차단을 피하려고 클릭 직후 빈 탭부터 연다
@@ -96,19 +112,17 @@ async function openPage(name: string, title: string, anchor?: string): Promise<v
   tab.document.title = title;
   tab.document.body.textContent = '불러오는 중…';
   try {
-    const url = URL.createObjectURL(new Blob([await readFile(name)], { type: 'text/html;charset=utf-8' }));
-    tab.location.replace(anchor ? `${url}#${anchor}` : url);
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    tab.location.replace(await pageUrl(name, anchor));
   } catch (e) {
     tab.document.body.textContent = errMsg(e);
   }
 }
 
 /** 요약서. no 를 주면 그 문항 위치로 연다. */
-export const openSummary = (ep: string, no?: number) => openPage(`sum/${ep}.html`, `${ep} 요약서`, no ? `q${no}` : undefined);
+export const openSummary = (ep: string, no?: number) => openPage(`sum/${ep}`, `${ep} 요약서`, no ? `q${no}` : undefined);
 
 /** 문서 — start(시작 기준) · answer(답안작성기준) · cards · extra · items · exams · plan · sheet · law* */
-export const openDoc = (name: string, anchor?: string) => openPage(`doc/${name}.html`, '환평준비', anchor);
+export const openDoc = (name: string, anchor?: string) => openPage(`doc/${name}`, '환평준비', anchor);
 
 export const obsidianUrl = (vault: string, path: string) =>
   `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(path.replace(/\.md$/, ''))}`;

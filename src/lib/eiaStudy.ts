@@ -25,8 +25,10 @@ export interface SheetDay {
   warm: string; talk: string; quote: string | null; pick: string[];
   questions: Question[]; rubrics: Rubric[]; refs: string[][] | null; checks: Check[]; line: string;
 }
-export interface MapRow {
-  scope: string; topic: string; see: string; items: number[]; cards: number[]; gap: string; blank: boolean;
+/** 볼 자료 — 100선 문항 · 핵심카드 · 보강 분야 번호와 법령 요약 기호 */
+export interface Refs { items: number[]; cards: number[]; extra: number[]; laws: string[] }
+export interface MapRow extends Refs {
+  scope: string; topic: string; see: string; gap: string; blank: boolean;
 }
 export interface SubjectMap {
   subject: string; period: number; time: string; center: string; first: string; path: string; rows: MapRow[];
@@ -55,6 +57,13 @@ export interface EiaStudy {
   maps: SubjectMap[];
   items: { no: number; title: string; ep: number }[];
   cards: { no: number; title: string }[];
+  extra: { no: number; title: string }[];
+  laws: Record<string, string>;
+  /** 시작 기준 노트 — 시작 전에 볼 것과 날짜별 볼 자료 */
+  start: {
+    prep: ({ what: string; todo: string; min: string } & Refs)[];
+    days: ({ date: string; subject: string } & Refs)[];
+  };
   episodes: Episode[];
 }
 
@@ -78,22 +87,28 @@ export async function loadEiaStudy(): Promise<EiaStudy> {
   return JSON.parse(await readFile('study.json')) as EiaStudy;
 }
 
-/** 요약서를 새 탭에 연다. 비공개 파일이라 주소로 바로 열 수 없어 내용을 받아 Blob 으로 띄운다. */
-export async function openSummary(ep: string): Promise<void> {
+/** 비공개 파일을 새 탭에 연다. 주소로 바로 열 수 없어 내용을 받아 Blob 으로 띄우고, anchor 가 있으면 그 위치로 간다. */
+async function openPage(name: string, title: string, anchor?: string): Promise<void> {
   // 팝업 차단을 피하려고 클릭 직후 빈 탭부터 연다
   const tab = window.open('', '_blank');
   if (!tab) return;
   tab.opener = null;
-  tab.document.title = `${ep} 요약서`;
+  tab.document.title = title;
   tab.document.body.textContent = '불러오는 중…';
   try {
-    const url = URL.createObjectURL(new Blob([await readFile(`sum/${ep}.html`)], { type: 'text/html;charset=utf-8' }));
-    tab.location.replace(url);
+    const url = URL.createObjectURL(new Blob([await readFile(name)], { type: 'text/html;charset=utf-8' }));
+    tab.location.replace(anchor ? `${url}#${anchor}` : url);
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   } catch (e) {
     tab.document.body.textContent = errMsg(e);
   }
 }
+
+/** 요약서. no 를 주면 그 문항 위치로 연다. */
+export const openSummary = (ep: string, no?: number) => openPage(`sum/${ep}.html`, `${ep} 요약서`, no ? `q${no}` : undefined);
+
+/** 문서 — start(시작 기준) · answer(답안작성기준) · cards · extra · items · exams · plan · sheet · law* */
+export const openDoc = (name: string, anchor?: string) => openPage(`doc/${name}.html`, '환평준비', anchor);
 
 export const obsidianUrl = (vault: string, path: string) =>
   `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(path.replace(/\.md$/, ''))}`;

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
@@ -38,7 +39,7 @@ def need(ok: object, msg: str) -> None:
 
 
 def upload(out: Path, env: Path | None) -> None:
-    """study.json 과 요약서를 비공개 버킷에 덮어쓴다. study.json 은 마지막에 올려 목록이 파일보다 앞서지 않게 한다."""
+    """study.json 과 요약서·문서를 비공개 버킷에 덮어쓴다. study.json 은 마지막에 올려 목록이 파일보다 앞서지 않게 한다."""
     text = env.expanduser().read_text(encoding="utf-8") if env else ""
 
     def cred(k: str) -> str:
@@ -47,7 +48,7 @@ def upload(out: Path, env: Path | None) -> None:
 
     base, key = cred("SUPABASE_URL").rstrip("/"), cred("SUPABASE_SERVICE_KEY")
     need(base.startswith("https://") and key, "SUPABASE_URL · SUPABASE_SERVICE_KEY 필요(--env)")
-    files = [*sorted((out / "sum").glob("ep??.html")), out / "study.json"]
+    files = [*sorted((out / "sum").glob("ep??.html")), *sorted((out / "doc").glob("*.html")), out / "study.json"]
     for f in files:
         kind = "application/json" if f.suffix == ".json" else "text/html"
         req = urllib.request.Request(
@@ -345,9 +346,142 @@ def parse_map(text: str) -> dict:
         rows.append({
             "scope": scope, "topic": plain(r[1]), "see": "" if see == "공백" else see,
             "items": ranges(nums[1]) if nums else [], "cards": ranges(card[1]) if card else [],
+            "extra": parse_refs(see)["extra"], "laws": parse_refs(see)["laws"],
             "gap": "" if r[3] == "–" else plain(r[3]), "blank": see == "공백",
         })
     return {"subject": title[1], "period": int(head[1]), "time": head[2], "center": head[3], "first": plain(first[1]), "rows": rows}
+
+
+# ── 시작 기준 ─────────────────────────────────────────────────────────────
+
+def parse_refs(s: str) -> dict:
+    """'100선 5·98 · 카드 3 · 보강5 §1·2' → 번호 목록."""
+    def pick(label: str) -> list[int]:
+        m = re.search(label + r"(\d+(?:[~·]\d+)*)", s)
+        return ranges(m[1]) if m else []
+    law = re.search(r"보강([A-Z]\d?(?:·[A-Z]\d?)*)", s)
+    return {"items": pick("100선 "), "cards": pick("카드 "), "extra": pick("보강5 §"), "laws": law[1].split("·") if law else []}
+
+
+def parse_start(text: str) -> dict:
+    prep = [{"what": plain(r[1]), "todo": plain(r[2]), "min": plain(r[3]), **parse_refs(r[1])}
+            for r in table(text, "순서", "볼 자료")["rows"]]
+    days = [{"date": r[0], "subject": plain(r[1]), **parse_refs(r[2])} for r in table(text, "날짜", "과목")["rows"]]
+    need(prep and days, "시작 기준 표")
+    for d in days:
+        need(date.fromisoformat(d["date"]).weekday() < 5, f"시작 기준의 주말 날짜 ({d['date']})")
+        need(d["items"] or d["cards"] or d["extra"], f"시작 기준의 자료 ({d['date']})")
+    need([d["date"] for d in days] == sorted({d["date"] for d in days}), "시작 기준의 날짜 순서·중복")
+    return {"prep": prep, "days": days}
+
+
+# ── 문서: 노트를 브라우저에서 바로 읽는 HTML 로 ─────────────────────────────
+
+DOC_CSS = """
+*{box-sizing:border-box}html{background:#eef2ef;scroll-behavior:auto}
+body{max-width:860px;margin:24px auto;padding:28px 34px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12);color:#222;
+font:15px/1.65 "Noto Sans KR","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+h1{color:#174332;font-size:24px;line-height:1.35;margin:0 0 12px}
+h2{background:#174332;color:#fff;font-size:17px;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
+h3{color:#174332;font-size:16px;margin:20px 0 6px}b{color:#174332}a{color:#174332}
+ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li>ul,li>ol{margin:2px 0 6px}
+blockquote{margin:8px 0;padding:8px 14px;background:#eef2ef;border-left:4px solid #174332}
+.t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{border:1px solid #d5dcd7;padding:6px 9px;vertical-align:top;text-align:left}th{background:#f4f6f4;color:#174332}
+code{background:#eef2ef;padding:1px 4px}pre{background:#eef2ef;padding:10px 14px;overflow-x:auto}hr{border:0;border-top:1px solid #d5dcd7;margin:20px 0}
+.src{color:#6b756f;font-size:12px}nav{columns:2;column-gap:28px;font-size:14px;margin:8px 0 4px}nav a{display:block;padding:3px 0;break-inside:avoid}
+@media(max-width:640px){body{margin:0;padding:18px 16px}nav{columns:1}}
+@media print{html{background:#fff}body{margin:0;padding:0;box-shadow:none;max-width:none}}
+"""
+
+
+def inline(s: str) -> str:
+    s = html.escape(s, quote=False)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", s)
+    s = re.sub(r"\[\[([^\]]+)\]\]", lambda m: m[1].split("/")[-1], s)
+    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
+    # 답안 뼈대 카드의 근거 표시([법 L12]) 는 옅게
+    return re.sub(r"(\[(?:법|령|규|별|규별) L[^\]]+\])", r'<span class="src">\1</span>', s)
+
+
+def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = False) -> str:
+    """이 노트들이 쓰는 문법(제목·중첩 목록·표·인용·코드·문단)만 바꾼다.
+
+    anchor 는 제목(##)에서 번호를 잡는 정규식이고, 그 제목에 id=prefix+번호 를 단다."""
+    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
+    body: list[str] = []
+    links: list[str] = []
+    stack: list[tuple[int, str]] = []
+    title, tbl, code = "", [], None
+
+    def close(to: int = -1) -> None:
+        while stack and stack[-1][0] > to:
+            body.append(f"</li></{stack.pop()[1]}>")
+
+    for line in text.splitlines() + [""]:
+        if code is not None:
+            if line.startswith("```"):
+                body.append(f"<pre>{html.escape(chr(10).join(code))}</pre>")
+                code = None
+            else:
+                code.append(line)
+            continue
+        if line.startswith("|"):
+            tbl.append(line)
+            continue
+        if tbl:
+            close()
+            t = tables("\n".join(tbl))
+            need(len(t) == 1, f"표 형식 ({tbl[0][:40]})")
+            rows = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in t[0]["rows"])
+            body.append('<div class="t"><table><thead><tr>' + "".join(f"<th>{inline(c)}</th>" for c in t[0]["head"])
+                        + f"</tr></thead><tbody>{rows}</tbody></table></div>")
+            tbl = []
+        li = re.match(r"( *)([-*]|\d+\.) (.+)", line)
+        h = re.match(r"(#{1,4}) (.+)", line)
+        if li:
+            depth, kind = len(li[1]), "ul" if li[2] in "-*" else "ol"
+            close(depth)
+            if stack and stack[-1][0] == depth and stack[-1][1] != kind:
+                close(depth - 1)
+            if stack and stack[-1][0] == depth:
+                body.append("</li>")
+            else:
+                body.append(f"<{kind}>")
+                stack.append((depth, kind))
+            num = f' value="{li[2][:-1]}"' if kind == "ol" else ""
+            body.append(f"<li{num}>{inline(li[3])}")
+        elif h:
+            close()
+            lv, label, attr = len(h[1]), inline(h[2]), ""
+            if lv == 1 and not title:
+                title = plain(h[2])
+            n = re.match(anchor, h[2]) if anchor and lv == 2 else None
+            if n:
+                attr = f' id="{prefix}{n[1]}"'
+                links.append(f'<a href="#{prefix}{n[1]}">{label}</a>')
+            body.append(f"<h{lv}{attr}>{label}</h{lv}>")
+            if lv == 1 and nav:
+                body.append("<!--nav-->")
+        elif line.startswith("```"):
+            close()
+            code = []
+        elif line.startswith(">"):
+            close()
+            body.append(f"<blockquote>{inline(line[1:].strip())}</blockquote>")
+        elif re.fullmatch(r"-{3,}", line):
+            close()
+            body.append("<hr>")
+        elif line.strip():
+            close()
+            body.append(f"<p>{inline(line.strip())}</p>")
+    close()
+    need(title and code is None, "문서 제목 또는 코드 묶음")
+    page = "".join(body).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f"<nav>{''.join(links)}</nav>")
+    return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f"<title>{html.escape(title)}</title><style>{DOC_CSS}</style></head><body>{page}</body></html>")
 
 
 def main() -> None:
@@ -369,6 +503,9 @@ def main() -> None:
     items_p = v.one("10-개념/100선_목차.md")
     cards_p = v.one("40-법령요약/*답안뼈대카드.md")
     extra_p = v.one("10-개념/환평_보강5개분야_핵심학습자료.md")
+    start_p = v.one("30-답안틀/환평_시작기준_v*.md")
+    answer_p = v.one("30-답안틀/답안작성기준.md")
+    print_p = v.one("30-답안틀/환평_첫주실행지_60분판_*.html")
     exams_p = v.one("80-참고/*필기_출제지도.md")
     map_ps = [p for d in sorted((v.root / "10-개념").iterdir()) if d.is_dir() for p in d.iterdir() if nfc(p.name) == "00_과목지도.md"]
 
@@ -376,6 +513,7 @@ def main() -> None:
     items, eps = parse_items(v.read(items_p))
     cards = {int(n): plain(t) for n, t in re.findall(r"^## 카드 (\d+)\. (.+)$", v.read(cards_p), re.M)}
     maps = sorted(({**parse_map(v.read(p)), "path": v.rel(p)} for p in map_ps), key=lambda x: x["period"])
+    start = parse_start(v.read(start_p))
 
     out.mkdir(parents=True, exist_ok=True)
     out.chmod(0o700)
@@ -387,12 +525,41 @@ def main() -> None:
         tag = f"ep{ep:02d}"
         summary = v.glob(f"00-Inbox/환평_읽기자료_PDF/SUM_환평_{tag}_요약서.html")
         if summary:
-            shutil.copyfile(summary[0], sums / f"{tag}.html")
+            # 사본에만 문항 위치(id=q번호)를 달아 탭에서 그 문항으로 바로 열리게 한다
+            page = re.sub(r"<h2(?=><span class=\"?h2t\"?>제(\d+)문)", r'<h2 id="q\1" style="scroll-margin-top:8px"', v.read(summary[0]))
+            missing = [i["no"] for i in items.values() if i["ep"] == ep and f'id="q{i["no"]}"' not in page]
+            need(not missing, f"{tag} 요약서에 없는 문항 {missing}")
+            (sums / f"{tag}.html").write_text(page, encoding="utf-8")
         # 이름순에서 'ep02-typecast.mp3' 가 '-날짜-r2' 뒤로 가므로 날짜판을 먼저 찾는다
         mp3 = v.glob(f"70-음원/{tag}-typecast-*.mp3") or v.glob(f"70-음원/{tag}-typecast.mp3")
         episodes.append({"ep": tag, "name": name, "summary": bool(summary), "audio": v.rel(mp3[-1]) if mp3 else None,
                          "date": next((x["date"] for x in plan["audio"] if x["ep"] == tag), None),
                          "items": [i["no"] for i in items.values() if i["ep"] == ep]})
+
+    law_ps = {re.search(r"보강([A-Z]\d?)", nfc(p.name))[1]: p for p in v.glob("40-법령요약/*보강*.md")}
+    docs = out / "doc"
+    shutil.rmtree(docs, ignore_errors=True)
+    docs.mkdir()
+    pages = {
+        "start": to_html(v.read(start_p)), "answer": to_html(v.read(answer_p)), "plan": to_html(v.read(plan_p)),
+        "cards": to_html(v.read(cards_p), r"카드 (\d+)\.", "c", nav=True),
+        "extra": to_html(v.read(extra_p), r"(\d+)\.", "s", nav=True),
+        "items": to_html(v.read(items_p)), "exams": to_html(v.read(exams_p)), "sheet": v.read(print_p),
+        **{f"law{k}": to_html(v.read(p)) for k, p in law_ps.items()},
+    }
+    laws = {k: re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1] for k in law_ps}
+    for name, page in pages.items():
+        (docs / f"{name}.html").write_text(page, encoding="utf-8")
+    extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
+    refs = [*start["prep"], *start["days"]]
+    need(all(n in extra for m in maps for r in m["rows"] for n in r["extra"]), "지도의 보강 분야 번호")
+    need(all(k in laws for x in [refs, *(m["rows"] for m in maps)] for r in x for k in r["laws"]), "법령 요약 기호")
+    need(all(c in cards and f'id="c{c}"' in pages["cards"] for c in range(1, 21)), "카드 위치")
+    need(all(n in items for r in refs for n in r["items"]) and all(n in cards for r in refs for n in r["cards"])
+         and all(n in extra and f'id="s{n}"' in pages["extra"] for r in refs for n in r["extra"]), "시작 기준의 자료 번호")
+    left = sorted(set(items) - {n for d in start["days"] for n in d["items"]}), sorted(set(cards) - {n for d in start["days"] for n in d["cards"]})
+    if left[0] or left[1]:
+        print(f"참고: 날짜별 표에 없는 자료 — 100선 {left[0]}, 카드 {left[1]}")
 
     need(len(plan["phases"]) == 6 and [p["no"] for p in plan["phases"]] == list(range(6)), "단계 6개")
     need(sum(p["hours"] for p in plan["phases"]) == plan["span"]["hours"], "단계별 시간 합계")
@@ -409,7 +576,7 @@ def main() -> None:
                   "cards": v.rel(cards_p), "extra": v.rel(extra_p), "exams": v.rel(exams_p)},
         "plan": plan, "weeks": weeks, "sheet": sheet, "reviews": reviews(sheet), "reviewSteps": REVIEW_STEPS,
         "maps": maps, "items": list(items.values()), "cards": [{"no": n, "title": t} for n, t in cards.items()],
-        "episodes": episodes,
+        "episodes": episodes, "start": start, "extra": [{"no": n, "title": t} for n, t in extra.items()], "laws": laws,
     }
     target = out / "study.json"
     target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -417,7 +584,7 @@ def main() -> None:
     gaps = sum(bool(r["gap"]) for m in maps for r in m["rows"])
     print(f"완료 {target}\n단계 {len(plan['phases'])} · 주차 {len(weeks)} · 모의·점검 {len(plan['events'])} · 법령 {len(plan['laws'])} · "
           f"실행지 {len(sheet)}일 · 복습 {len(data['reviews'])} · 지도 {len(maps)}장 {sum(len(m['rows']) for m in maps)}행(보강 {gaps}) · "
-          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 음원 {sum(bool(e['audio']) for e in episodes)}")
+          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['audio']) for e in episodes)}")
     if a.upload:
         upload(out, a.env)
 

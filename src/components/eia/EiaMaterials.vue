@@ -1,10 +1,12 @@
 <script setup lang="ts">
-// ④ 자료 — 과목 지도(시험범위 → 빈출 주제 → 볼 자료 → 보강할 것) · 요약서와 음원 · 수집함
+// ④ 자료 — 바로 열기 · 과목 지도(시험범위 → 빈출 주제 → 볼 자료 → 보강할 것) · 핵심카드 · 요약서와 음원 · 수집함
 import { computed, ref } from 'vue';
 import { ChevronDown } from 'lucide-vue-next';
+import Button from '@/components/ui/Button.vue';
 import Badge from '@/components/ui/Badge.vue';
 import { cn } from '@/lib/utils';
-import { obsidianUrl, openSummary, shortDay, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
+import EiaRefs from '@/components/eia/EiaRefs.vue';
+import { obsidianUrl, openDoc, openSummary, shortDay, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy }>();
 
@@ -14,10 +16,11 @@ const opened = ref<string | null>(null);
 
 const map = computed(() => props.data.maps.find(m => m.period === period.value)!);
 const rows = computed(() => (gapOnly.value ? map.value.rows.filter(r => r.gap) : map.value.rows));
-const hasDetail = (r: MapRow) => r.items.length + r.cards.length > 0;
-const itemOf = (no: number) => props.data.items.find(i => i.no === no)!;
-const cardOf = (no: number) => props.data.cards.find(c => c.no === no)!;
-const epTag = (n: number) => `ep${String(n).padStart(2, '0')}`;
+const hasDetail = (r: MapRow) => r.items.length + r.cards.length + r.extra.length + r.laws.length > 0;
+const DOCS = [
+  ['start', '시작 기준'], ['cards', '핵심카드 20장'], ['answer', '답안작성기준'], ['extra', '보강 5개 분야'],
+  ['items', '100선 목차'], ['exams', '기출 출제지도'], ['sheet', '첫 주 실행지'],
+] as const;
 const link = (path: string) => obsidianUrl(props.data.vault, path);
 
 const gaps = computed(() => props.data.maps
@@ -43,6 +46,10 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
 
 <template>
   <div class="space-y-4">
+    <section :class="cn(CARD, 'flex flex-wrap items-center gap-2 py-3 sm:py-3')" aria-label="바로 열기">
+      <Button v-for="[name, label] in DOCS" :key="name" variant="outline" size="sm" @click="openDoc(name)">{{ label }}</Button>
+    </section>
+
     <section :class="CARD">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap gap-2">
@@ -57,7 +64,7 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
       </div>
       <div class="mt-4 flex flex-wrap items-baseline justify-between gap-2">
         <h2 :class="H2">{{ map.center }}</h2>
-        <a :href="link(map.path)" class="text-sm text-primary hover:underline">지도 노트</a>
+        <a :href="link(map.path)" class="text-sm text-primary hover:underline">지도 그림(옵시디언)</a>
       </div>
       <p class="mt-1 text-sm">{{ map.first }}</p>
       <p class="text-xs text-muted-foreground">{{ map.period }}교시 {{ map.time }} · 중심 주제와 첫 문장은 제안</p>
@@ -75,7 +82,6 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
                     {{ r.see }}<ChevronDown :size="14" :class="cn('shrink-0 transition-transform', opened === r.topic && 'rotate-180')" />
                   </button>
                   <Badge v-else-if="r.blank" variant="warning">자료 없음</Badge>
-                  <a v-else-if="r.see.startsWith('보강5')" :href="link(data.paths.extra)" class="text-primary hover:underline">{{ r.see }}</a>
                   <span v-else>{{ r.see }}</span>
                 </td>
                 <td class="py-2">{{ r.gap || '–' }}</td>
@@ -83,27 +89,25 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
               <tr v-if="opened === r.topic" class="border-b border-border">
                 <td />
                 <td colspan="3" class="pb-3">
-                  <ul class="space-y-1 rounded-lg bg-secondary px-3 py-2">
-                    <li v-for="n in r.items" :key="`i${n}`" class="flex items-baseline justify-between gap-3">
-                      <span>{{ n }}. {{ itemOf(n).title }}</span>
-                      <button type="button" class="shrink-0 text-xs text-primary hover:underline" @click="openSummary(epTag(itemOf(n).ep))">{{ epTag(itemOf(n).ep) }} 요약서</button>
-                    </li>
-                    <li v-for="n in r.cards" :key="`c${n}`" class="flex items-baseline justify-between gap-3">
-                      <span>카드 {{ n }}. {{ cardOf(n).title }}</span>
-                      <a :href="link(data.paths.cards)" class="shrink-0 text-xs text-primary hover:underline">카드 노트</a>
-                    </li>
-                  </ul>
+                  <EiaRefs :data="data" :refs="r" class="rounded-lg bg-secondary px-3" />
                 </td>
               </tr>
             </template>
           </tbody>
         </table>
       </div>
-      <p class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <a :href="link(data.paths.exams)" class="text-primary hover:underline">기출 출제지도</a>
-        <a :href="link(data.paths.items)" class="text-primary hover:underline">100선 목차</a>
-        <a :href="link(data.paths.extra)" class="text-primary hover:underline">보강 5개 분야</a>
-      </p>
+    </section>
+
+    <section :class="CARD">
+      <h2 :class="H2">핵심카드 {{ data.cards.length }}장</h2>
+      <p class="mt-1 text-xs text-muted-foreground">제목을 누르면 그 카드가 새 탭에 열립니다.</p>
+      <ol class="mt-2 gap-x-8 text-sm lg:columns-2">
+        <li v-for="c in data.cards" :key="c.no" class="break-inside-avoid border-b border-border">
+          <button type="button" class="flex w-full gap-2 py-2 text-left text-primary hover:underline" @click="openDoc('cards', `c${c.no}`)">
+            <span class="w-6 shrink-0 text-right tabular-nums">{{ c.no }}</span><span>{{ c.title }}</span>
+          </button>
+        </li>
+      </ol>
     </section>
 
     <div class="grid items-start gap-4 lg:grid-cols-2">

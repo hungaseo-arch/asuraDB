@@ -1,16 +1,17 @@
 <script setup lang="ts">
-// ① 오늘 — 맨 위는 '자료 없이 꺼내기'. 답·채점 기준은 누르기 전까지 가린다.
+// ① 오늘 — '여기서 시작'(순서와 볼 자료) 다음은 '자료 없이 꺼내기'. 답·채점 기준은 누르기 전까지 가린다.
 import { computed, reactive, ref, watch } from 'vue';
 import { ChevronLeft, ChevronRight, Copy, Check as CheckIcon, Eye, EyeOff } from 'lucide-vue-next';
 import Button from '@/components/ui/Button.vue';
 import Badge from '@/components/ui/Badge.vue';
+import EiaRefs from '@/components/eia/EiaRefs.vue';
 import { cn } from '@/lib/utils';
 import {
-  addDays, daysBetween, obsidianUrl, openSummary, shortDay, weekdayIndex, weekdayName, type EiaStudy,
+  addDays, daysBetween, obsidianUrl, openDoc, openSummary, shortDay, weekdayIndex, weekdayName, type EiaStudy, type Refs,
 } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy; date: string; today: string }>();
-defineEmits<{ date: [string] }>();
+defineEmits<{ date: [string]; materials: [] }>();
 
 const plan = computed(() => props.data.plan);
 const dday = computed(() => daysBetween(props.date, plan.value.exam.date));
@@ -19,7 +20,6 @@ const isFriday = computed(() => weekdayIndex(props.date) === 4);
 const week = computed(() => props.data.weeks.find(w => w.from <= props.date && props.date <= w.to));
 const phase = computed(() => plan.value.phases.find(p => p.no === week.value?.phase));
 const sheet = computed(() => props.data.sheet.find(s => s.date === props.date));
-const nextSheet = computed(() => props.data.sheet.find(s => s.date > props.date));
 const event = computed(() => plan.value.events.find(e => e.days.includes(props.date)));
 const episode = computed(() => {
   const a = plan.value.audio.find(x => x.date === props.date);
@@ -34,8 +34,26 @@ const picked = ref('');
 const subject = computed(() => (isWeekend.value ? '' : isFriday.value ? picked.value : plan.value.weekdays[weekdayIndex(props.date)]));
 const subjectMap = computed(() => (subject.value ? mapOf(subject.value) : undefined));
 
+// ── 여기서 시작: 시작 기준 노트의 표를 그대로 쓴다 ──
+const startDays = computed(() => props.data.start.days);
+const beforeStart = computed(() => props.date < startDays.value[0].date);
+const dayRow = computed(() => startDays.value.find(d => d.date === props.date));
+/** 금요일은 그 주에 본 자료 가운데 고른 과목 것을 다시 본다 */
+const refs = computed<Partial<Refs> | undefined>(() => {
+  if (!isFriday.value) return dayRow.value;
+  const week = startDays.value.find(d => d.date >= addDays(props.date, -4) && d.date < props.date && d.subject === picked.value);
+  if (!week || !dayRow.value) return week ?? dayRow.value;
+  return { ...week, items: [...dayRow.value.items, ...week.items] };
+});
+const flow = computed(() => {
+  const first = isFriday.value ? ['다시 쓸 과목 고르기'] : [];
+  return sheet.value
+    ? [...first, '자료 없이 말하기', '실행지 문제 쓰기', '채점하기', '막힌 곳만 자료에서 찾기', '한 줄 기록 보내기']
+    : [...first, '자료 없이 말하기', '볼 자료 정독', '백지 복기와 쓰기', '첨삭·누적 복기', '한 줄 기록 보내기'];
+});
+
 // ── 60분판 · 240분판 ──
-const mode = ref<60 | 240>(60);
+const mode = ref<60 | 240>(props.data.sheet.some(s => s.date >= props.date) ? 60 : 240);
 const steps = computed(() => (mode.value === 240
   ? plan.value.daily
   : (sheet.value ?? props.data.sheet[0]).steps));
@@ -156,6 +174,42 @@ const chip = (on: boolean) => cn('rounded-md border px-3 py-1.5 text-sm transiti
 
     <div v-else class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
       <div class="min-w-0 space-y-4">
+        <!-- 시작 전: 준비 세 가지와 첫 공부일만 보여 준다 -->
+        <section v-if="beforeStart" :class="cn(CARD, 'border-primary')">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 :class="H2">여기서 시작 · 첫 공부는 {{ shortDay(startDays[0].date) }}</h2>
+            <button type="button" class="text-sm text-primary hover:underline" @click="openDoc('start')">시작 기준</button>
+          </div>
+          <p class="mt-1 text-sm">그 전에는 아래 세 가지만 한 번 훑으면 됩니다. 외우지 않아도 됩니다.</p>
+          <ol class="mt-3 divide-y divide-border">
+            <li v-for="(p, i) in data.start.prep" :key="p.what" class="flex items-center gap-3 py-3 text-sm">
+              <span class="grid size-7 shrink-0 place-items-center rounded-full bg-primary-soft font-bold text-primary">{{ i + 1 }}</span>
+              <span class="min-w-0 flex-1"><b>{{ p.what }}</b> <span class="text-xs text-muted-foreground">{{ p.min }}</span><span class="block">{{ p.todo }}</span></span>
+              <Button v-if="p.cards.length" variant="outline" size="sm" @click="openDoc('cards', `c${p.cards[0]}`)">열기</Button>
+              <Button v-else-if="p.what.includes('지도')" variant="outline" size="sm" @click="$emit('materials')">열기</Button>
+              <Button v-else variant="outline" size="sm" @click="openDoc('answer')">열기</Button>
+            </li>
+          </ol>
+          <Button class="mt-3" @click="$emit('date', startDays[0].date)">{{ shortDay(startDays[0].date) }} 화면 미리 보기</Button>
+        </section>
+
+        <template v-else>
+        <!-- 여기서 시작: 순서와 볼 자료 -->
+        <section :class="CARD">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 :class="H2">여기서 시작</h2>
+            <button type="button" class="text-sm text-primary hover:underline" @click="openDoc('start')">시작 기준</button>
+          </div>
+          <ol class="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            <li v-for="(f, i) in flow" :key="f" class="flex items-center gap-2"><span class="grid size-6 shrink-0 place-items-center rounded-full bg-primary-soft text-xs font-bold text-primary">{{ i + 1 }}</span>{{ f }}</li>
+          </ol>
+          <template v-if="refs">
+            <h3 class="mt-4 text-sm font-semibold">볼 자료 <span class="font-normal text-muted-foreground">{{ sheet ? '채점한 뒤, 막힌 곳만' : '정독 60분 · 모자라면 카드 먼저' }}</span></h3>
+            <EiaRefs :data="data" :refs="refs" />
+          </template>
+          <p v-else class="mt-3 text-sm text-muted-foreground">{{ isFriday ? '아래에서 과목을 고르면 이번 주에 본 자료가 나옵니다.' : event ? '모의를 보는 날이라 새 자료가 없습니다.' : '이 날짜의 볼 자료는 아직 정하지 않았습니다. 자료 탭의 과목 지도에서 고르세요.' }}</p>
+        </section>
+
         <!-- 금요일: 과목 고르기 -->
         <section v-if="isFriday" :class="CARD">
           <h2 :class="H2">다시 쓸 과목 고르기</h2>
@@ -220,7 +274,7 @@ const chip = (on: boolean) => cn('rounded-md border px-3 py-1.5 text-sm transiti
         <section v-if="sheet" :class="CARD">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 :class="H2">실행지 {{ sheet.no }}일차</h2>
-            <a :href="obsidianUrl(data.vault, data.paths.sheet)" class="text-sm text-primary hover:underline">노트 열기</a>
+            <button type="button" class="text-sm text-primary hover:underline" @click="openDoc('sheet')">인쇄용(채점표 포함)</button>
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ sheet.warm }}</p>
           <p v-if="!questions.length" class="mt-3 text-sm">위에서 과목을 고르면 문제가 나옵니다.</p>
@@ -263,10 +317,7 @@ const chip = (on: boolean) => cn('rounded-md border px-3 py-1.5 text-sm transiti
             </dl>
           </template>
         </section>
-        <p v-else :class="cn(CARD, 'text-sm text-muted-foreground')">
-          이 날짜의 실행지는 없습니다.
-          <button v-if="nextSheet" type="button" class="text-primary hover:underline" @click="$emit('date', nextSheet.date)">다음 실행지 {{ shortDay(nextSheet.date) }} 보기</button>
-        </p>
+        </template>
       </div>
 
       <aside class="min-w-0 space-y-4">

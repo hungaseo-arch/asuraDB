@@ -80,7 +80,7 @@ onUnmounted(() => window.removeEventListener('asura:refresh', load));
 
     <DataState :loading="loading && !data" :error="error" skeleton-class="h-64" @retry="load">
       <template v-if="data">
-        <EiaToday v-if="tab === 'today'" :key="date" :data="data" :date="date" :today="today" @date="d => setQuery({ d })" />
+        <EiaToday v-if="tab === 'today'" :key="date" :data="data" :date="date" :today="today" @date="d => setQuery({ d })" @materials="setQuery({ tab: 'materials' })" />
         <EiaPlan v-else-if="tab === 'plan'" :data="data" :today="today" />
         <EiaMaterials v-else :data="data" />
       </template>

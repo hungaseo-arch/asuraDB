@@ -20,7 +20,7 @@ function eiaStudyDev(): Plugin {
     configureServer(server) {
       server.middlewares.use('/asuraDB/__eia', (req, res) => {
         const name = (req.url ?? '').split('?')[0];
-        const allowed = name === '/study.json' || /^\/sum\/ep\d\d\.html$/.test(name);
+        const allowed = name === '/study.json' || /^\/(sum\/ep\d\d|doc\/\w+)\.html$/.test(name);
         const file = path.join(dir, name);
         res.setHeader('Cache-Control', 'no-store');
         const site = req.headers['sec-fetch-site'];

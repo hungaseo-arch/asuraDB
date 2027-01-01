@@ -1,6 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
-import { errMsg } from '@/lib/utils';
 
 /**
  * '환평준비' 탭의 접근 판정과 자료 읽기.
@@ -31,15 +30,18 @@ export interface MapRow extends Refs {
   scope: string; topic: string; see: string; gap: string; blank: boolean;
 }
 export interface SubjectMap {
-  subject: string; period: number; time: string; center: string; first: string; path: string; rows: MapRow[];
+  subject: string; period: number; time: string; center: string; first: string; rows: MapRow[];
+  /** 지도 그림 — 가운데 주제와 앞뒤 갈래. title 이 있으면 차례가 있는 단계 */
+  figure: { before: Branch; center: string[]; after: Branch };
 }
+interface Branch { title: string | null; nodes: string[][] }
 export interface Episode {
-  ep: string; name: string; summary: boolean; audio: string | null; date: string | null; items: number[];
+  ep: string; name: string; summary: boolean; script: boolean; date: string | null; items: number[];
+  /** 음원 구간(문항 번호와 시작 초). 음원이 없으면 null */
+  chapters: { no: number; at: number }[] | null;
 }
 export interface EiaStudy {
   builtAt: string;
-  vault: string;
-  paths: Record<'plan' | 'weeks' | 'sheet' | 'items' | 'cards' | 'extra' | 'exams', string>;
   plan: {
     exam: { round: string; date: string; rows: { item: string; when: string }[]; notes: string[]; url: string | null };
     span: { from: string; to: string; days: number; hours: number };
@@ -65,6 +67,8 @@ export interface EiaStudy {
     days: ({ date: string; subject: string } & Refs)[];
   };
   episodes: Episode[];
+  /** 주간점검을 마친 일요일, 최근 것부터 */
+  checks: string[];
 }
 
 const DEV_BASE = `${import.meta.env.BASE_URL}__eia`;
@@ -87,45 +91,34 @@ export async function loadEiaStudy(): Promise<EiaStudy> {
   return JSON.parse(await readFile('study.json')) as EiaStudy;
 }
 
-/** 자료를 받아 Blob 주소로 만든다. 문서 속 'eia:' 링크(빌더의 link())는 이 탭의 주소로 바꾼다. */
-async function pageUrl(name: string, anchor?: string): Promise<string> {
-  const app = `${location.origin}${import.meta.env.BASE_URL}#/eia-study?`;
-  const html = (await readFile(`${name}.html`)).split('href="eia:').join(`href="${app}`);
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return anchor ? `${url}#${anchor}` : url;
+/** 음원·PDF 처럼 브라우저가 바로 여는 파일의 주소. 배포본은 6시간 동안만 쓸 수 있는 서명 주소다. */
+export async function fileUrl(name: string): Promise<string> {
+  if (import.meta.env.DEV) return `${DEV_BASE}/${name}`;
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(name, 6 * 3600);
+  if (error || !data) throw new Error('파일을 열지 못했습니다. 로그아웃한 뒤 다시 로그인해 주세요.');
+  return data.signedUrl;
 }
 
-/** 문서 속 링크(?open=doc/cards&at=c5)로 들어온 탭을 그 자료로 바꾼다. 링크 형식이 아니면 false. */
-export async function openFromLink(open: unknown, at: unknown): Promise<boolean> {
-  if (typeof open !== 'string' || !/^(doc|sum)\/\w+$/.test(open)) return false;
-  location.replace(await pageUrl(open, typeof at === 'string' && /^\w+$/.test(at) ? at : undefined));
-  return true;
-}
+// ── 문서 ── 새 탭의 주소가 곧 문서 주소라 새로고침·뒤로 가기·주소 공유가 된다(화면은 views/EiaDoc.vue).
+const DOC = /^(doc|sum)\/\w+$/;
+export const docUrl = (name: string, anchor?: string) => `#/eia-doc?open=${name}${anchor ? `&at=${anchor}` : ''}`;
 
-/** 비공개 파일을 새 탭에 연다. 주소로 바로 열 수 없어 내용을 받아 Blob 으로 띄우고, anchor 가 있으면 그 위치로 간다. */
-async function openPage(name: string, title: string, anchor?: string): Promise<void> {
-  // 팝업 차단을 피하려고 클릭 직후 빈 탭부터 연다
-  const tab = window.open('', '_blank');
-  if (!tab) return;
-  tab.opener = null;
-  tab.document.title = title;
-  tab.document.body.textContent = '불러오는 중…';
-  try {
-    tab.location.replace(await pageUrl(name, anchor));
-  } catch (e) {
-    tab.document.body.textContent = errMsg(e);
-  }
-}
+/** 문서 — 이름은 scripts/build_eia_study.py 가 doc/ 에 만드는 파일 이름 */
+export const docHref = (name: string, anchor?: string) => docUrl(`doc/${name}`, anchor);
 
 /** 요약서. no 를 주면 그 문항 위치로 연다. */
-export const openSummary = (ep: string, no?: number) => openPage(`sum/${ep}`, `${ep} 요약서`, no ? `q${no}` : undefined);
+export const summaryHref = (ep: string, no?: number) => docUrl(`sum/${ep}`, no ? `q${no}` : undefined);
 
-/** 문서 — start(시작 기준) · answer(답안작성기준) · cards · extra · items · exams · plan · sheet · law* */
-export const openDoc = (name: string, anchor?: string) => openPage(`doc/${name}`, '환평준비', anchor);
+export const isPdf = (name: unknown): boolean => typeof name === 'string' && /^pdf\/\w+$/.test(name);
 
-export const obsidianUrl = (vault: string, path: string) =>
-  `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(path.replace(/\.md$/, ''))}`;
+/** 문서 HTML. 문서 속 'eia:' 링크(빌더의 link())는 이 앱의 주소로 바꾼다. */
+export async function loadDoc(name: unknown): Promise<string> {
+  if (typeof name !== 'string' || !DOC.test(name)) throw new Error('없는 문서 주소입니다. 환평준비 화면에서 다시 열어 주세요.');
+  const app = `${location.origin}${import.meta.env.BASE_URL}#`;
+  return (await readFile(`${name}.html`))
+    .split('href="eia:open=').join(`href="${app}/eia-doc?open=`)
+    .split('href="eia:').join(`href="${app}/eia-study?`);
+}
 
 // ── 날짜('YYYY-MM-DD' 문자열) 계산 — 하루 경계는 이미 WIB 로 정해진 값이라 UTC 자정으로만 센다 ──
 const toMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
@@ -144,3 +137,10 @@ export const weekdayName = (d: string) => '월화수목금토일'[weekdayIndex(d
 
 /** '1/4(월)' */
 export const shortDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}(${weekdayName(d)})`;
+
+/** 다음 평일 */
+export function nextWeekday(d: string): string {
+  let n = addDays(d, 1);
+  while (weekdayIndex(n) > 4) n = addDays(n, 1);
+  return n;
+}

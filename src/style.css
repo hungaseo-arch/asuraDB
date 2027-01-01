@@ -211,6 +211,21 @@
     @apply font-mono;
   }
 
+  /* 키보드로 고른 자리 — 반투명 1px 로는 흰 바탕에서 보이지 않아 불투명 2px 로 통일한다 */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
   ::selection {
     @apply bg-primary/20 text-primary;
   }
@@ -224,17 +239,17 @@
 
 /* ── 입력창 규격 (CLAUDE.md 「입력창 디자인」, 2026-08-19 확정) ─────────────────
    라벨이 있는 폼은 전부 .form-grid / .form-field 를 쓴다. 테두리 박스형 인풋은 쓰지 않는다.
-   채움 #ECEFF1 · 라벨 12px #546E7A(padding-left 12px 로 값과 정렬선 통일) · 값 14px #37474F ·
-   focus 시 흰 배경 + #546E7A 테두리. 필수 표시는 <span class="required">*</span>.
+   채움 #ECEFF1 · 라벨 12px #546E7A(padding-left 12px 로 값과 정렬선 통일) · 값 14px #37474F(손가락 화면 16px) ·
+   focus 시 흰 배경 + #546E7A 테두리. 색은 토큰, 크기는 rem 으로 쓴다. 필수 표시는 <span class="required">*</span>.
    기준 적용처: Quote.vue Order Information · Attendance.vue · Layout.vue 비밀번호 변경.
    (2026-09-06 Attendance.vue 의 <style scoped> 사본을 여기로 전역화)
    ※ 표 안 인라인 편집 필드는 이 규격이 아니라 평문형(border-transparent/bg-transparent → hover
      bg-[#F0F0F0] → focus bg-background + ring-1 ring-primary/50)을 쓴다. */
 @layer components {
-  .form-grid { display: grid; gap: 12px; }
+  .form-grid { display: grid; gap: .75rem; }
 
-  .form-field { display: flex; flex-direction: column; gap: 4px; }
-  .form-field > label { font-size: 12px; color: #546E7A; padding-left: 12px; }
+  .form-field { display: flex; flex-direction: column; gap: .25rem; }
+  .form-field > label { font-size: .75rem; color: var(--muted-foreground); padding-left: .75rem; }
   .form-field > label .required,
   .form-field .required { color: var(--destructive); margin-left: 2px; }
 
@@ -242,25 +257,35 @@
   .form-field > select,
   .form-field > textarea {
     width: 100%;
-    background: #ECEFF1;
-    color: #37474F;
-    font-size: 14px;
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    font-size: .875rem;
     border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    padding: .5rem .75rem;
     outline: none;
-    transition: background-color .15s, border-color .15s;
+    transition: background-color .15s, border-color .15s, box-shadow .15s;
   }
   .form-field > select { appearance: auto; }
   .form-field > textarea { resize: vertical; }
   .form-field > input::placeholder,
-  .form-field > textarea::placeholder { color: #90A4AE; }
+  .form-field > textarea::placeholder { color: var(--muted-foreground); opacity: 1; }
 
   .form-field > input:focus,
   .form-field > select:focus,
   .form-field > textarea:focus {
-    background: #FFFFFF;
-    border-color: #546E7A;
+    background: var(--card);
+    border-color: var(--ring);
+    box-shadow: 0 0 0 1px var(--ring);
+  }
+
+  .form-field > [aria-invalid="true"] { border-color: var(--destructive); }
+
+  /* 손가락으로 쓰는 화면 — 16px 미만이면 iOS 가 입력할 때 화면을 확대한다 */
+  @media (pointer: coarse) {
+    .form-field > input,
+    .form-field > select,
+    .form-field > textarea { font-size: 1rem; min-height: 2.75rem; }
   }
 
   .form-field > input:disabled,

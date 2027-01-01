@@ -5,14 +5,18 @@ import { ChevronDown } from 'lucide-vue-next';
 import Badge from '@/components/ui/Badge.vue';
 import { cn } from '@/lib/utils';
 import EiaFold from '@/components/eia/EiaFold.vue';
+import EiaLink from '@/components/eia/EiaLink.vue';
 import EiaRefs from '@/components/eia/EiaRefs.vue';
-import { daysBetween, obsidianUrl, openDoc, shortDay, type EiaStudy } from '@/lib/eiaStudy';
+import { CARD, H2, TEXT_BTN, TH } from '@/components/eia/ui';
+import { daysBetween, docHref, shortDay, type EiaStudy } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy; today: string }>();
+defineEmits<{ date: [string] }>();
 const plan = computed(() => props.data.plan);
 
 type When = 'past' | 'now' | 'next';
 const when = (from: string, to: string): When => (to < props.today ? 'past' : from <= props.today ? 'now' : 'next');
+const openPhase = props.data.plan.phases.find(p => p.to >= props.today)?.no;
 const nextEvent = computed(() => plan.value.events.find(e => e.days[e.days.length - 1] >= props.today));
 
 // 오늘이나 다음 공부일을 펼쳐 둔다
@@ -28,10 +32,6 @@ const thisWeek = computed(() => props.data.weeks.find(w => when(w.from, w.to) ==
 const eventDays = (e: EiaStudy['plan']['events'][number]) => e.days.map(shortDay).join(', ');
 const lawDay = (l: EiaStudy['plan']['laws'][number]) => shortDay(l.date) + (l.week ? ' 주' : '');
 const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 0 ? `D-${n}` : n === 0 ? 'D-day' : ''; };
-
-const CARD = 'rounded-xl border border-border bg-card p-4 sm:p-5';
-const H2 = 'text-base font-bold text-foreground';
-const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
 </script>
 
 <template>
@@ -39,7 +39,7 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
     <section :class="CARD">
       <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 :class="H2">6단계 · {{ plan.span.hours }}시간</h2>
-        <button type="button" class="text-sm text-primary hover:underline" @click="openDoc('plan')">계획 원문</button>
+        <EiaLink :href="docHref('plan')">계획 원문</EiaLink>
       </div>
       <!-- 막대 길이 = 배정 시간 -->
       <div class="mt-3 hidden gap-1 sm:flex" aria-hidden="true">
@@ -50,45 +50,58 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
                      : when(p.from, p.to) === 'past' ? 'bg-secondary text-muted-foreground' : 'bg-primary-soft text-primary-soft-foreground')"
         >{{ p.no }}<span class="block tabular-nums">{{ p.hours }}h</span></div>
       </div>
+      <!-- 지금 단계만 펼쳐 둔다 -->
       <ol class="mt-3 divide-y divide-border">
-        <li v-for="p in plan.phases" :key="p.no" class="grid gap-x-4 gap-y-1 py-3 text-sm sm:grid-cols-[200px_minmax(0,1fr)]">
-          <div>
-            <p class="font-semibold">{{ p.no }} {{ p.name }} <Badge v-if="when(p.from, p.to) === 'now'" variant="info">진행 중</Badge></p>
-            <p class="text-xs tabular-nums text-muted-foreground">{{ shortDay(p.from) }} ~ {{ shortDay(p.to) }} · {{ p.hours }}시간</p>
-          </div>
-          <ul class="list-disc space-y-0.5 pl-4"><li v-for="b in p.body" :key="b">{{ b }} <button v-if="b.includes('핵심카드 20장')" type="button" class="text-primary hover:underline" @click="openDoc('cards')">카드 20장 보기</button></li></ul>
+        <li v-for="p in plan.phases" :key="p.no">
+          <details :open="p.no === openPhase" class="group/phase text-sm">
+            <summary class="flex cursor-pointer list-none items-center gap-3 rounded-lg py-3 transition-colors hover:bg-secondary [&::-webkit-details-marker]:hidden">
+              <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <span class="font-semibold">{{ p.no }}단계 {{ p.name }}</span>
+                <span class="tabular-nums text-muted-foreground">{{ shortDay(p.from) }} ~ {{ shortDay(p.to) }} · {{ p.hours }}시간</span>
+              </span>
+              <Badge v-if="when(p.from, p.to) === 'now'" variant="info" class="shrink-0">진행 중</Badge>
+              <span v-else-if="when(p.from, p.to) === 'past'" class="shrink-0 text-muted-foreground">지남</span>
+              <ChevronDown :size="16" class="shrink-0 text-muted-foreground transition-transform group-open/phase:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul class="max-w-[75ch] list-disc space-y-1 pb-3 pl-5">
+              <li v-for="b in p.body" :key="b">{{ b }}</li>
+            </ul>
+            <p v-if="p.body.some(b => b.includes('핵심카드 20장'))" class="pb-3"><EiaLink :href="docHref('cards')">핵심카드 20장</EiaLink></p>
+          </details>
         </li>
       </ol>
     </section>
 
     <EiaFold title="모의·점검과 목표 점수" :hint="nextEvent ? `다음 ${eventDays(nextEvent)} ${nextEvent.label}` : '모두 마침'">
       <template v-if="nextEvent" #badge><Badge variant="info">{{ dDay(nextEvent.days[0]) || '진행 중' }}</Badge></template>
-      <table class="w-full text-sm">
-        <thead><tr class="border-b border-border"><th :class="TH">날짜</th><th :class="TH">내용</th><th :class="TH">목표</th></tr></thead>
-        <tbody>
-          <tr v-for="e in plan.events" :key="e.days[0]" :class="cn('border-b border-border align-top', e.days[e.days.length - 1] < today && 'text-muted-foreground')">
-            <td class="whitespace-nowrap py-2 pr-3 tabular-nums">{{ eventDays(e) }}</td>
-            <td class="py-2 pr-3">{{ e.label }} <Badge v-if="e === nextEvent" variant="info">{{ dDay(e.days[0]) || '진행 중' }}</Badge></td>
-            <td class="py-2">{{ e.goal ?? '–' }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="overflow-x-auto" tabindex="0" role="region" aria-label="모의·점검 일정">
+        <table class="w-full text-sm">
+          <thead><tr class="border-b border-border"><th :class="TH">날짜</th><th :class="TH">내용</th><th :class="TH">목표</th></tr></thead>
+          <tbody>
+            <tr v-for="e in plan.events" :key="e.days[0]" :class="cn('border-b border-border align-top', e.days[e.days.length - 1] < today && 'text-muted-foreground')">
+              <td class="whitespace-nowrap py-2 pr-3 tabular-nums">{{ eventDays(e) }}</td>
+              <td class="py-2 pr-3">{{ e.label }} <Badge v-if="e === nextEvent" variant="info">{{ dDay(e.days[0]) || '진행 중' }}</Badge></td>
+              <td class="py-2">{{ e.goal ?? '–' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </EiaFold>
 
     <EiaFold title="접수·시험·면접(KST)" :hint="`${plan.exam.round} 필기 ${shortDay(plan.exam.date)}`">
       <template v-if="dDay(plan.exam.date)" #badge><Badge variant="info">{{ dDay(plan.exam.date) }}</Badge></template>
       <dl class="divide-y divide-border text-sm">
-        <div v-for="r in plan.exam.rows" :key="r.item" class="grid gap-x-3 break-keep py-2 sm:grid-cols-[220px_minmax(0,1fr)]">
+        <div v-for="r in plan.exam.rows" :key="r.item" class="grid gap-x-3 break-keep py-2 sm:grid-cols-[14rem_minmax(0,1fr)]">
           <dt class="text-muted-foreground">{{ r.item }}</dt><dd>{{ r.when }}</dd>
         </div>
       </dl>
       <ul class="mt-2 list-disc space-y-1 pl-4 text-xs text-muted-foreground"><li v-for="n in plan.exam.notes" :key="n">{{ n }}</li></ul>
-      <p v-if="plan.exam.url" class="mt-3"><a :href="plan.exam.url" target="_blank" rel="noopener" class="text-sm text-primary hover:underline">공고 원문</a></p>
+      <p v-if="plan.exam.url" class="mt-3"><EiaLink :href="plan.exam.url">공고 원문</EiaLink></p>
     </EiaFold>
 
     <EiaFold title="법령 확인일" :hint="nextLaw ? `다음 ${lawDay(nextLaw)}` : '모두 마침'">
       <dl class="divide-y divide-border text-sm">
-        <div v-for="l in plan.laws" :key="l.date" :class="cn('grid gap-x-3 break-keep py-2 sm:grid-cols-[220px_minmax(0,1fr)]', l.date < today && 'text-muted-foreground')">
+        <div v-for="l in plan.laws" :key="l.date" :class="cn('grid gap-x-3 break-keep py-2 sm:grid-cols-[14rem_minmax(0,1fr)]', l.date < today && 'text-muted-foreground')">
           <dt class="tabular-nums">{{ lawDay(l) }}</dt><dd>{{ l.what }}</dd>
         </div>
       </dl>
@@ -97,18 +110,23 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
     <EiaFold title="날짜별 볼 자료 제안" :hint="nextDay ? `${nextDay.date === today ? '오늘' : '다음'} ${shortDay(nextDay.date)} ${nextDay.subject} · ${count(nextDay)}` : '모두 지남'">
       <ul class="divide-y divide-border text-sm">
         <li v-for="d in data.start.days" :key="d.date" :class="d.date < today && 'text-muted-foreground'">
-          <button type="button" class="grid w-full grid-cols-[72px_56px_minmax(0,1fr)_16px] items-baseline gap-x-2 py-2 text-left" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
-            <span class="tabular-nums">{{ shortDay(d.date) }}</span><b>{{ d.subject.replace(' 과목', '') }}</b><span>{{ count(d) }}</span>
-            <ChevronDown :size="14" :class="cn('self-center transition-transform', opened === d.date && 'rotate-180')" />
+          <button type="button" class="flex w-full items-center gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-secondary pointer-coarse:min-h-11" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
+            <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+              <span class="w-20 tabular-nums">{{ shortDay(d.date) }}</span><b class="w-12 font-semibold">{{ d.subject.replace(' 과목', '') }}</b><span class="tabular-nums">{{ count(d) }}</span>
+            </span>
+            <ChevronDown :size="16" :class="cn('shrink-0 text-muted-foreground transition-transform', opened === d.date && 'rotate-180')" aria-hidden="true" />
           </button>
-          <EiaRefs v-if="opened === d.date" :data="data" :refs="d" class="mb-2 rounded-lg bg-secondary px-3" />
+          <div v-if="opened === d.date" class="mb-3 rounded-lg bg-secondary px-3 pb-1 text-foreground">
+            <EiaRefs :data="data" :refs="d" />
+            <button type="button" :class="[TEXT_BTN, '-ml-2']" @click="$emit('date', d.date)">{{ shortDay(d.date) }} 화면 열기</button>
+          </div>
         </li>
       </ul>
-      <p class="mt-3"><button type="button" class="text-sm text-primary hover:underline" @click="openDoc('start')">시작 기준</button></p>
+      <p class="mt-3"><EiaLink :href="docHref('start')">시작 기준</EiaLink></p>
     </EiaFold>
 
     <EiaFold :title="`${data.weeks.length}주 주차표`" :hint="thisWeek && `이번 주 ${thisWeek.no}주차 · ${shortDay(thisWeek.from)} ~ ${shortDay(thisWeek.to)}`">
-      <div class="overflow-x-auto">
+      <div class="overflow-x-auto" tabindex="0" role="region" aria-label="주차표">
         <table class="w-full text-sm">
           <thead><tr class="border-b border-border"><th :class="TH">주차</th><th :class="TH">기간</th><th :class="TH">단계</th><th :class="cn(TH, 'min-w-52')">계획</th><th :class="cn(TH, 'min-w-32')">진도율</th></tr></thead>
           <tbody>
@@ -125,7 +143,7 @@ const TH = 'py-1.5 pr-3 text-left text-xs font-medium text-muted-foreground';
           </tbody>
         </table>
       </div>
-      <p class="mt-3"><a :href="obsidianUrl(data.vault, data.paths.weeks)" class="text-sm text-primary hover:underline">진도기록 원문</a></p>
+      <p class="mt-3 flex flex-wrap gap-x-5"><EiaLink :href="docHref('weeks')">주차별 진도기록</EiaLink><EiaLink :href="docHref('ledger')">일일 진도원장</EiaLink></p>
     </EiaFold>
   </div>
 </template>

@@ -134,6 +134,8 @@ const routes: RouteRecordRaw[] = [
         path: 'eia-study',
         name: 'eia-study',
         component: () => import('@/views/EiaStudy.vue'),
+        // 예전 문서 사본의 링크(?open=…)도 계속 열리게 한다
+        beforeEnter: to => (to.query.open ? { path: '/eia-doc', query: to.query } : true),
         meta: { title: '환평준비', desc: '개인 학습 관리', eiaOnly: true },
       },
       {
@@ -149,6 +151,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: 'DOT 공장코드 조회', desc: 'DOT 코드로 타이어 생산 공장·생산주차 조회' },
       },
     ],
+  },
+  {
+    // 환평준비 문서 한 편 — 앱 틀 없이 새 탭에 문서만 보인다
+    path: '/eia-doc',
+    name: 'eia-doc',
+    component: () => import('@/views/EiaDoc.vue'),
+    meta: { title: '환평준비 문서', eiaOnly: true, noRecent: true },
   },
   {
     path: '/login',
@@ -222,7 +231,7 @@ router.beforeEach(async (to) => {
 // 최근 방문 페이지 기록 (Command Palette용) + 문서 제목 갱신
 router.afterEach((to) => {
   const title = to.meta.title as string | undefined;
-  if (title && !to.meta.public) pushRecent(to.path, title);
+  if (title && !to.meta.public && !to.meta.noRecent) pushRecent(to.path, title);
   // 견적·가격비교는 인쇄 시 파일명을 위해 document.title 을 잠시 바꿨다 되돌리므로 여기서만 설정한다
   document.title = title ? `${title} — ${APP_NAME}` : APP_NAME;
   setMetaDescription((to.meta.desc as string | undefined) ?? DEFAULT_DESC);

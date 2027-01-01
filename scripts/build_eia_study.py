@@ -4,10 +4,11 @@
 이 저장소는 공개라서 학습 자료·일정은 여기에 두지 않는다. 결과는 저장소 밖
 (기본 ~/.asuradb-eia)에 쓰고, 개발 서버(vite.config.ts 의 eiaStudyDev)가 그 폴더를 읽는다.
 
-    EIA_VAULT="<노트 폴더>" python3 scripts/build_eia_study.py [--out DIR] [--upload]
+    EIA_VAULT="<노트 폴더>" python3 scripts/build_eia_study.py [--out DIR] [--upload] [--audio]
 
 --upload 는 결과를 비공개 버킷 eia-study 에 올린다(배포본이 읽는 곳). 접속 정보는 환경변수나
 --env 로 지정한 .env 의 SUPABASE_URL · SUPABASE_SERVICE_KEY 를 쓴다.
+음원은 크고 거의 바뀌지 않으므로 --upload 에 --audio 를 같이 줄 때만 올린다.
 
 원본 형식이 바뀌어 건수가 어긋나면 결과를 쓰지 않고 중단한다.
 """
@@ -38,7 +39,10 @@ def need(ok: object, msg: str) -> None:
         sys.exit(f"중단: {msg}")
 
 
-def upload(out: Path, env: Path | None) -> None:
+KINDS = {".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8", ".pdf": "application/pdf", ".mp3": "audio/mpeg"}
+
+
+def upload(out: Path, env: Path | None, audio: bool) -> None:
     """study.json 과 요약서·문서를 비공개 버킷에 덮어쓴다. study.json 은 마지막에 올려 목록이 파일보다 앞서지 않게 한다."""
     text = env.expanduser().read_text(encoding="utf-8") if env else ""
 
@@ -48,14 +52,14 @@ def upload(out: Path, env: Path | None) -> None:
 
     base, key = cred("SUPABASE_URL").rstrip("/"), cred("SUPABASE_SERVICE_KEY")
     need(base.startswith("https://") and key, "SUPABASE_URL · SUPABASE_SERVICE_KEY 필요(--env)")
-    files = [*sorted((out / "sum").glob("ep??.html")), *sorted((out / "doc").glob("*.html")), out / "study.json"]
+    files = [*(sorted((out / "audio").glob("ep??.mp3")) if audio else []), *sorted((out / "sum").glob("ep??.html")),
+             *sorted((out / "doc").glob("*.html")), *sorted((out / "pdf").glob("*.pdf")), out / "study.json"]
     for f in files:
-        kind = "application/json" if f.suffix == ".json" else "text/html"
         req = urllib.request.Request(
             f"{base}/storage/v1/object/eia-study/{f.relative_to(out).as_posix()}", data=f.read_bytes(), method="POST",
-            headers={"Authorization": f"Bearer {key}", "apikey": key, "Content-Type": f"{kind}; charset=utf-8",
+            headers={"Authorization": f"Bearer {key}", "apikey": key, "Content-Type": KINDS[f.suffix],
                      "Cache-Control": "no-cache", "x-upsert": "true"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=300 if f.suffix == ".mp3" else 60) as r:
             need(r.status == 200, f"업로드 {f.name} ({r.status})")
     print(f"업로드 {len(files)}개")
 
@@ -110,9 +114,6 @@ class Vault:
         hits = self.glob(pattern)
         need(hits, f"파일 없음 ({pattern})")
         return hits[-1]          # 날짜·판 번호가 이름 끝에 붙으므로 마지막이 최신
-
-    def rel(self, p: Path) -> str:
-        return nfc(str(p.relative_to(self.root)))
 
     @staticmethod
     def read(p: Path) -> str:
@@ -349,7 +350,43 @@ def parse_map(text: str) -> dict:
             "extra": parse_refs(see)["extra"], "laws": parse_refs(see)["laws"],
             "gap": "" if r[3] == "–" else plain(r[3]), "blank": see == "공백",
         })
-    return {"subject": title[1], "period": int(head[1]), "time": head[2], "center": head[3], "first": plain(first[1]), "rows": rows}
+    return {"subject": title[1], "period": int(head[1]), "time": head[2], "center": head[3], "first": plain(first[1]), "rows": rows,
+            "figure": parse_figure(text)}
+
+
+def parse_figure(text: str) -> dict:
+    """지도 그림(mermaid) → 왼쪽 칸 · 가운데 · 오른쪽 칸. 칸 이름(subgraph)이 있으면 그 안은 순서가 있는 단계다."""
+    src = re.search(r"```mermaid\n(.+?)\n```", text, re.S)
+    need(src, "과목 지도 그림")
+    sides: dict[str, list[list[str]]] = {"a": [], "b": [], "c": []}
+    for label, side in re.findall(r'\w+(?:\[|\(\[)"(.+?)"(?:\]\)|\]):::([abc])', src[1]):
+        sides[side].append([x.strip() for x in label.split("<br/>")])
+    need(len(sides["c"]) == 1 and len(sides["a"]) >= 2 and len(sides["b"]) >= 2, "과목 지도 그림의 칸")
+    titles = re.findall(r'subgraph \w+\["(.+?)"\]', src[1])
+    need(len(titles) in (0, 2), "과목 지도 그림의 묶음")
+    before, after = titles or (None, None)
+    return {"before": {"title": before, "nodes": sides["a"]}, "center": sides["c"][0], "after": {"title": after, "nodes": sides["b"]}}
+
+
+def parse_chapters(text: str, items: list[int]) -> list[dict]:
+    """음원 구간표('04:00  2. …') → 문항 번호와 시작 초. 구간 순서는 그 편의 문항 순서와 같다."""
+    at = [int(m) * 60 + int(s) for m, s in re.findall(r"^(\d+):(\d\d)  \d+\. ", text, re.M)]
+    need(len(at) == len(items) and at == sorted(at), "음원 구간표")
+    return [{"no": n, "at": t} for n, t in zip(items, at)]
+
+
+def script_text(text: str, items: list[dict]) -> str:
+    """대본의 '○ 번째 문제입니다' 앞에 문항 제목을 넣어 목차와 위치를 만든다."""
+    rest = iter(items)
+    out = []
+    for line in text.splitlines():
+        if re.match(r"진행자: .{0,16}번째 문제", line):
+            i = next(rest, None)
+            need(i, "대본의 문항 수")
+            out += [f"## {i['no']}. {i['title']}", ""]
+        out.append(re.sub(r"^(진행자|해설자): ", r"**\1** ", line))
+    need(next(rest, None) is None, "대본의 문항 수")
+    return "\n".join(out)
 
 
 # ── 시작 기준 ─────────────────────────────────────────────────────────────
@@ -383,7 +420,7 @@ body{max-width:860px;margin:24px auto;padding:28px 34px;background:#fff;box-shad
 font:15px/1.65 "Noto Sans KR","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
 h1{color:#174332;font-size:24px;line-height:1.35;margin:0 0 12px}
 h2{background:#174332;color:#fff;font-size:18px;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
-h3{color:#174332;font-size:18px;line-height:1.45;margin:24px 0 8px}b{color:#174332}a{color:#174332}
+h3{color:#174332;font-size:18px;line-height:1.45;margin:24px 0 8px}h4,h5{color:#174332;font-size:16px;line-height:1.5;margin:18px 0 6px}h5{font-size:15px}b{color:#174332}mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}a{color:#174332}
 ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li ul,li ol{margin:2px 0 6px}
 ol:has(>li.n),ul:has(>li.n){display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:.45em;padding-left:4px}
 :has(>li.n)>li:not(.n){grid-column:2}li.n{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
@@ -393,7 +430,7 @@ h4.o{display:flex;column-gap:.3em;margin:18px 0 6px;font-size:17px;line-height:1
 :is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>.d,:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>div>.h,div.o>ol>li.n>.d,div.o>ol>li.n>div>.h{font-size:16px;font-weight:700}
 blockquote{margin:8px 0;padding:8px 14px;background:#eef2ef;border-left:4px solid #174332}
 .t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{border:1px solid #d5dcd7;padding:6px 9px;vertical-align:top;text-align:left}th{background:#f4f6f4;color:#174332}
+th,td{border:1px solid #d5dcd7;padding:6px 9px;vertical-align:top;text-align:left;overflow-wrap:break-word}.k{white-space:nowrap}th{background:#f4f6f4;color:#174332}
 code{background:#eef2ef;padding:1px 4px}pre{background:#eef2ef;padding:10px 14px;overflow-x:auto}hr{border:0;border-top:1px solid #d5dcd7;margin:20px 0}
 .src{color:#6b756f;font-size:12px}
 .ask{margin:12px 0 14px;padding:11px 15px;border:1px solid #9fb5a8;border-radius:8px;background:#eef2ef}.ask b{display:block;font-size:12px}.ask p{margin:2px 0 0;font-weight:600}.ask .src{font-weight:400}
@@ -412,6 +449,7 @@ def inline(s: str) -> str:
     s = html.escape(s, quote=False)
     s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
     s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"==(.+?)==", r"<mark>\1</mark>", s.replace("==노란 강조==", "==밑줄 강조=="))  # 화면의 강조는 밑줄(DOC_CSS)
     s = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", s)
     s = re.sub(r"\[\[([^\]]+)\]\]", lambda m: m[1].split("/")[-1], s)
     s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
@@ -436,9 +474,25 @@ ROMAN = re.compile(r"([Ⅰ-Ⅻ]\.) (.+)")
 HEAD = re.compile(r"([^*`\[:→]{1,30}?)((?: :| →)(?: .*)?)")
 
 
+NAV = r"((?:카드 )?\d+(?=\.)|제\d+장(?:의\d+)?|\[별표 [\d의]+\])\.? *(.+)"
+
+
+# 글이 긴 칸 안의 날짜(2000-01-01~01-03)는 붙임표에서 줄을 바꾸지 않는다
+DATE = re.compile(r"(?<![\w/-])(?:\d{4}-)?\d\d-\d\d(?![\w/-])")
+KEEP = r'<span class="k">\g<0></span>'
+
+
+def columns(head: list[str], rows: list[list[str]]) -> tuple[list[str], int]:
+    """표 칸의 표시: 날짜·구분처럼 짧은 칸은 줄을 바꾸지 않고, 칸이 많으면 좁은 화면에서 옆으로 밀어 보게 한다."""
+    need(all(len(r) == len(head) for r in rows), f"표 칸 수 ({head[0]})")
+    size = [max(len(plain(c)) for c in col) for col in zip(head, *rows)]
+    room = 110 if len(head) > 4 else 80
+    return [' class="k"' if n <= 10 else "" for n in size], sum(min(n * 14 + 20, 160 if n <= 10 else room) for n in size)
+
+
 def nav_card(href: str, label: str) -> str:
     """목차의 박스 카드 하나: 번호 / 제목 / 끝 괄호나 '—' 뒤의 덧붙임."""
-    no, name = re.fullmatch(r"((?:카드 )?\d+)\. (.+)", label).groups()
+    no, name = re.fullmatch(NAV, label).groups()
     name = name.replace("·", "&#8288;·")  # 가운뎃점이 줄 맨 앞에 오지 않게
     m = re.fullmatch(r"(.+?)(?:\(([^()]+)\)| — (.+))", name)
     sub = f"<small>{m[2] or m[3]}</small>" if m else ""
@@ -449,7 +503,7 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
     """이 노트들이 쓰는 문법(제목·중첩 목록·표·인용·코드·문단)만 바꾼다.
 
     anchor 는 제목(##)에서 번호를 잡는 정규식이고, 그 제목에 id=prefix+번호 를 단다."""
-    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
+    text = re.sub(r"\A---\n.*?\n---\n|<!--.*?-->|^\|\s*$", "", text, flags=re.S | re.M)
     body: list[str] = []
     links: list[str] = []
     stack: list[tuple[int, str]] = []
@@ -484,12 +538,13 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             close()
             t = tables("\n".join(tbl))
             need(len(t) == 1, f"표 형식 ({tbl[0][:40]})")
-            rows = "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in t[0]["rows"])
-            body.append('<div class="t"><table><thead><tr>' + "".join(f"<th>{inline(c)}</th>" for c in t[0]["head"])
+            css, width = columns(t[0]["head"], t[0]["rows"])
+            rows = "".join("<tr>" + "".join(f"<td{k}>{inline(c) if k else DATE.sub(KEEP, inline(c))}</td>" for c, k in zip(r, css)) + "</tr>" for r in t[0]["rows"])
+            body.append(f'<div class="t"><table style="min-width:{width}px"><thead><tr>' + "".join(f"<th{k}>{inline(c)}</th>" for c, k in zip(t[0]["head"], css))
                         + f"</tr></thead><tbody>{rows}</tbody></table></div>")
             tbl = []
         li = re.match(r"( *)([-*]|\d+[.)]) (.+)", line)
-        h = re.match(r"(#{1,4}) (.+)", line)
+        h = re.match(r"(#{1,5}) (.+)", line)
         ask = re.fullmatch(r"- 출제 유형 : (.+)", line)
         roman = ROMAN.fullmatch(line)
         if roman:
@@ -565,7 +620,9 @@ def link(target: str, label: str, at: str = "", tip: str = "") -> str:
 
 
 # 다른 문서를 가리키는 이름. 앞은 글 속 어디서나, 뒤는 표 칸 전체가 그 이름일 때만 링크로 바꾼다
-NAMES = {"학습계획 v4": "plan", "핵심카드 20장": "cards", "보강 5개 분야 핵심자료": "extra", "제1~28회_필기_출제지도": "exams"}
+NAMES = {"학습계획 v4": "plan", "핵심카드 20장": "cards", "보강 5개 분야 핵심자료": "extra", "제1~28회_필기_출제지도": "exams",
+         "환평_2주차_4과목_진단_문제지": "diag", "환평_2주차_4과목_진단_채점표": "diagkey", "100선_목차": "items",
+         "05_환경영향평가_답안뼈대카드": "cards", "환평_보강5개분야_핵심학습자료": "extra"}
 CELLS = {"답안작성기준": "open=doc/answer", "과목 지도": "tab=materials", "100선 요약서": "open=doc/items",
          "보강 5개 분야": "open=doc/extra", "실행지": "open=doc/sheet"}
 
@@ -581,7 +638,8 @@ def link_refs(page: str, me: str, where: dict[str, dict[int, tuple[str, str, str
     def sub(m: re.Match) -> str:
         if m[1]:
             return m[1] + re.sub(r"\d+", lambda n: one(m[1], n[0]), m[2])
-        return m[0] if NAMES[m[0]] == me else link(f"open=doc/{NAMES[m[0]]}", m[0])
+        name = re.sub(r"^(?:환평|\d+)_", "", m[0]).replace("_", " ")  # 파일 이름 대신 읽는 이름
+        return name if NAMES[m[0]] == me else link(f"open=doc/{NAMES[m[0]]}", name)
 
     out, skip = [], ""
     for part in re.split(r"(<[^>]+>)", page):
@@ -596,10 +654,15 @@ def link_refs(page: str, me: str, where: dict[str, dict[int, tuple[str, str, str
     return "".join(out)
 
 
+CHAPTER = r"제(\d+(?=장(?!의))|\d+장의\d+)"
+TABLE = r"\[별표 ([\d의]+)\]"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--vault", default=os.environ.get("EIA_VAULT"))
     ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--audio", action="store_true", help="--upload 때 음원도 올린다")
     ap.add_argument("--env", type=Path)
     ap.add_argument("--out", default=os.environ.get("EIA_STUDY_DIR", "~/.asuradb-eia"))
     a = ap.parse_args()
@@ -624,7 +687,7 @@ def main() -> None:
     plan, weeks, sheet = parse_plan(v.read(plan_p)), parse_weeks(v.read(weeks_p)), parse_sheet(v.read(sheet_p))
     items, eps = parse_items(v.read(items_p))
     cards = {int(n): plain(t) for n, t in re.findall(r"^## 카드 (\d+)\. (.+)$", v.read(cards_p), re.M)}
-    maps = sorted(({**parse_map(v.read(p)), "path": v.rel(p)} for p in map_ps), key=lambda x: x["period"])
+    maps = sorted((parse_map(v.read(p)) for p in map_ps), key=lambda x: x["period"])
     start = parse_start(v.read(start_p))
 
     out.mkdir(parents=True, exist_ok=True)
@@ -632,7 +695,9 @@ def main() -> None:
     sums = out / "sum"
     shutil.rmtree(sums, ignore_errors=True)
     sums.mkdir()
-    episodes = []
+    sounds = out / "audio"
+    sounds.mkdir(exist_ok=True)
+    episodes, scripts = [], {}
     for ep, name in sorted(eps.items()):
         tag = f"ep{ep:02d}"
         summary = v.glob(f"00-Inbox/환평_읽기자료_PDF/SUM_환평_{tag}_요약서.html")
@@ -644,9 +709,18 @@ def main() -> None:
             (sums / f"{tag}.html").write_text(page, encoding="utf-8")
         # 이름순에서 'ep02-typecast.mp3' 가 '-날짜-r2' 뒤로 가므로 날짜판을 먼저 찾는다
         mp3 = v.glob(f"70-음원/{tag}-typecast-*.mp3") or v.glob(f"70-음원/{tag}-typecast.mp3")
-        episodes.append({"ep": tag, "name": name, "summary": bool(summary), "audio": v.rel(mp3[-1]) if mp3 else None,
-                         "date": next((x["date"] for x in plan["audio"] if x["ep"] == tag), None),
-                         "items": [i["no"] for i in items.values() if i["ep"] == ep]})
+        mine = [i for i in items.values() if i["ep"] == ep]
+        chapters = None
+        if mp3:
+            src, dst = mp3[-1], sounds / f"{tag}.mp3"
+            if not dst.exists() or (dst.stat().st_size, int(dst.stat().st_mtime)) != (src.stat().st_size, int(src.stat().st_mtime)):
+                shutil.copy2(src, dst)
+            chapters = parse_chapters(v.read(src.with_name(src.stem + "-chapters.txt")), [i["no"] for i in mine])
+        script = v.glob(f"60-대본/{tag}.md")
+        if script:
+            scripts[f"script{ep:02d}"] = to_html(script_text(v.read(script[0]), mine), r"(\d+)\.", "q", nav=True)
+        episodes.append({"ep": tag, "name": name, "summary": bool(summary), "script": bool(script), "chapters": chapters,
+                         "date": next((x["date"] for x in plan["audio"] if x["ep"] == tag), None), "items": [i["no"] for i in mine]})
 
     law_ps = {re.search(r"보강([A-Z]\d?)", nfc(p.name))[1]: p for p in v.glob("40-법령요약/*보강*.md")}
     docs = out / "doc"
@@ -658,7 +732,30 @@ def main() -> None:
         "extra": to_html(v.read(extra_p), r"(\d+)\.", "s", nav=True),
         "items": to_html(v.read(items_p)), "exams": to_html(v.read(exams_p)), "sheet": v.read(print_p),
         **{f"law{k}": to_html(v.read(p)) for k, p in law_ps.items()},
+        # 법령 정리: 장·별표로 가는 목차를 붙인다
+        "act": to_html(v.read(v.one("40-법령요약/01_환경영향평가법.md")), CHAPTER, "ch", nav=True),
+        "decree": to_html(v.read(v.one("40-법령요약/02_환경영향평가법_시행령.md")), CHAPTER, "ch", nav=True),
+        "rule": to_html(v.read(v.one("40-법령요약/03_환경영향평가법_시행규칙.md"))),
+        "decreetable": to_html(v.read(v.one("40-법령요약/04_환경영향평가법_시행령_별표.md")), TABLE, "t", nav=True),
+        "ruletable": to_html(v.read(v.one("40-법령요약/06_환경영향평가법_시행규칙_별표.md")), TABLE, "t", nav=True),
+        "compare": to_html(v.read(v.one("10-개념/환경영향평가제도/3종_평가_한눈비교.md"))),
+        "diag": to_html(v.read(v.one("30-답안틀/환평_2주차_4과목_진단_문제지.md"))),
+        "diagkey": to_html(v.read(v.one("30-답안틀/환평_2주차_4과목_진단_채점표.md"))),
+        "trend": to_html(v.read(v.one("80-참고/*기출_빈도분석_*.md"))),
+        "weeks": to_html(v.read(weeks_p)), "ledger": to_html(v.read(v.one("90-일지/환평_일일진도원장.md"))),
+        **scripts,
     }
+    # 일요일 주간점검 — 아직 없을 수 있다. 최근 것부터
+    checks = []
+    if (v.root / "30-답안틀/주간점검").is_dir():
+        for p in reversed(v.glob("30-답안틀/주간점검/환평_주간점검_*.md")):
+            d = re.search(r"_(\d{4})(\d\d)(\d\d)\.md$", nfc(p.name))
+            if d:
+                pages[f"check{''.join(d.groups())}"] = to_html(v.read(p))
+                checks.append("-".join(d.groups()))
+    pdfs = out / "pdf"
+    pdfs.mkdir(exist_ok=True)
+    shutil.copy2(v.one("00-Inbox/환평_읽기자료_PDF/Q6_3과목_보완모의_6문제.pdf"), pdfs / "mock.pdf")
     laws = {k: re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1] for k in law_ps}
     extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
     where = {
@@ -669,7 +766,7 @@ def main() -> None:
     for name in pages.keys() - {"sheet"}:        # 실행지는 인쇄용 원본 그대로
         pages[name] = link_refs(pages[name], name, where)
     # 시작 기준의 날짜 → 그날의 '오늘' 화면, 100선 목차의 제목 → 그 문항
-    pages["start"] = re.sub(r"(?<=<td>)\d{4}-\d\d-\d\d(?=</td>)", lambda m: link(f"d={m[0]}", m[0]), pages["start"])
+    pages["start"] = re.sub(r"(<td[^>]*>)(\d{4}-\d\d-\d\d)(?=</td>)", lambda m: m[1] + link(f"d={m[2]}", m[2]), pages["start"])
     pages["items"] = re.sub(r'(<li class="n"><span class="d">(\d+)\.</span><div>)<b>(.+?)</b>',
                             lambda m: m[1] + link(where["100선 "][int(m[2])][0], m[3], f"q{m[2]}"), pages["items"])
     need(pages["items"].count("open=sum/") >= 100, "100선 목차의 문항 링크")
@@ -696,12 +793,9 @@ def main() -> None:
 
     data = {
         "builtAt": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "vault": nfc(v.root.name),
-        "paths": {"plan": v.rel(plan_p), "weeks": v.rel(weeks_p), "sheet": v.rel(sheet_p), "items": v.rel(items_p),
-                  "cards": v.rel(cards_p), "extra": v.rel(extra_p), "exams": v.rel(exams_p)},
         "plan": plan, "weeks": weeks, "sheet": sheet, "reviews": reviews(sheet), "reviewSteps": REVIEW_STEPS,
         "maps": maps, "items": list(items.values()), "cards": [{"no": n, "title": t} for n, t in cards.items()],
-        "episodes": episodes, "start": start, "extra": [{"no": n, "title": t} for n, t in extra.items()], "laws": laws,
+        "episodes": episodes, "checks": checks, "start": start, "extra": [{"no": n, "title": t} for n, t in extra.items()], "laws": laws,
     }
     target = out / "study.json"
     target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -709,9 +803,9 @@ def main() -> None:
     gaps = sum(bool(r["gap"]) for m in maps for r in m["rows"])
     print(f"완료 {target}\n단계 {len(plan['phases'])} · 주차 {len(weeks)} · 모의·점검 {len(plan['events'])} · 법령 {len(plan['laws'])} · "
           f"실행지 {len(sheet)}일 · 복습 {len(data['reviews'])} · 지도 {len(maps)}장 {sum(len(m['rows']) for m in maps)}행(보강 {gaps}) · "
-          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['audio']) for e in episodes)}")
+          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['chapters']) for e in episodes)}")
     if a.upload:
-        upload(out, a.env)
+        upload(out, a.env, a.audio)
 
 
 if __name__ == "__main__":

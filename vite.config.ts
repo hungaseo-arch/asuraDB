@@ -20,7 +20,7 @@ function eiaStudyDev(): Plugin {
     configureServer(server) {
       server.middlewares.use('/asuraDB/__eia', (req, res) => {
         const name = (req.url ?? '').split('?')[0];
-        const allowed = name === '/study.json' || /^\/(sum\/ep\d\d|doc\/\w+)\.html$/.test(name);
+        const allowed = name === '/study.json' || /^\/((sum\/ep\d\d|doc\/\w+)\.html|audio\/ep\d\d\.mp3|pdf\/\w+\.pdf)$/.test(name);
         const file = path.join(dir, name);
         res.setHeader('Cache-Control', 'no-store');
         const site = req.headers['sec-fetch-site'];
@@ -28,8 +28,19 @@ function eiaStudyDev(): Plugin {
           && (site === undefined || site === 'same-origin' || site === 'none');
         if (!local) { res.statusCode = 403; res.end(); return; }
         if (!allowed || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
-        res.setHeader('Content-Type', `${name.endsWith('.json') ? 'application/json' : 'text/html'}; charset=utf-8`);
-        fs.createReadStream(file).pipe(res);
+        res.setHeader('Content-Type', {
+          '.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8', '.mp3': 'audio/mpeg', '.pdf': 'application/pdf',
+        }[path.extname(name)]!);
+        // 음원은 중간부터 들을 수 있게 구간 요청을 받는다
+        const size = fs.statSync(file).size;
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+        const start = range ? Number(range[1]) : 0;
+        const end = range?.[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (start > end) { res.statusCode = 416; res.end(); return; }
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Content-Length', end - start + 1);
+        if (range) { res.statusCode = 206; res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`); }
+        fs.createReadStream(file, { start, end }).pipe(res);
       });
     },
   };

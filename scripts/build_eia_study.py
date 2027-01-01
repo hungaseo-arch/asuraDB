@@ -382,10 +382,15 @@ DOC_CSS = """
 body{max-width:860px;margin:24px auto;padding:28px 34px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12);color:#222;
 font:15px/1.65 "Noto Sans KR","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
 h1{color:#174332;font-size:24px;line-height:1.35;margin:0 0 12px}
-h2{background:#174332;color:#fff;font-size:17px;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
-h3{color:#174332;font-size:16px;margin:20px 0 6px}b{color:#174332}a{color:#174332}
-ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li>ul,li>ol{margin:2px 0 6px}
-li.n{list-style:none;text-indent:-1.3em}li.n>ul,li.n>ol,li.n a.r{text-indent:0}
+h2{background:#174332;color:#fff;font-size:18px;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
+h3{color:#174332;font-size:18px;line-height:1.45;margin:24px 0 8px}b{color:#174332}a{color:#174332}
+ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li ul,li ol{margin:2px 0 6px}
+ol:has(>li.n),ul:has(>li.n){display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:.45em;padding-left:4px}
+:has(>li.n)>li:not(.n){grid-column:2}li.n{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
+li.w{list-style:none;text-indent:-1.3em}:has(>li.n)>li.w:not(.n){grid-column:1/-1;padding-left:1.3em}li.w>ul,li.w>ol,li.w a.r{text-indent:0}
+h4.o{display:flex;column-gap:.3em;margin:18px 0 6px;font-size:17px;line-height:1.5;color:#174332}h4.o span{flex:none;min-width:1.5em}div.o{margin-left:22px}
+:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n,div.o>ol>li.n{margin-top:8px}
+:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>.d,:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>div>.h,div.o>ol>li.n>.d,div.o>ol>li.n>div>.h{font-size:16px;font-weight:700}
 blockquote{margin:8px 0;padding:8px 14px;background:#eef2ef;border-left:4px solid #174332}
 .t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{border:1px solid #d5dcd7;padding:6px 9px;vertical-align:top;text-align:left}th{background:#f4f6f4;color:#174332}
@@ -397,7 +402,8 @@ nav a{display:block;padding:11px 13px;border:1px solid #cbd6cf;border-radius:8px
 nav a:hover{background:#eef2ef;border-color:#174332}nav a:focus-visible{outline:2px solid #174332;outline-offset:2px}
 nav i{display:block;font-style:normal;font-size:12px;font-weight:700;color:#4a6b5b}nav b{display:block}nav small{display:block;margin-top:3px;font-size:12px;color:#5b665f}
 a.r{display:inline-block;padding:2px 5px;border-radius:4px;font-weight:600;text-underline-offset:3px}a.r:hover,a.r:focus-visible{background:#dfe9e3}
-@media(max-width:640px){a.r{padding:5px 7px}body{margin:0;padding:18px 16px}nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}nav a{padding:10px 11px}}
+li.n>div>a.r:first-child{display:inline;margin-left:-5px}
+@media(max-width:640px){div.o{margin-left:10px}a.r{padding:5px 7px}li.n>div>a.r:first-child{margin-left:-7px}body{margin:0;padding:18px 16px}nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}nav a{padding:10px 11px}}
 @media print{html{background:#fff}body{margin:0;padding:0;box-shadow:none;max-width:none}}
 """
 
@@ -421,6 +427,15 @@ NUMBERED = re.compile(
 )
 
 
+# 그중 번호를 따로 한 칸에 두고 글을 내어쓰는 것. 조문(제9조제1항 …)은 번호가 아니라 글의 일부라서 뺀다
+MARKER = re.compile(r"(\**)((?:[①-⑳㉑-㉟⑴-⒇]'?|\((?:\d{1,2}|[가-하])\)|\d{1,3}(?:-[가-하\d])?[.)]|[가-하A-Z][.)]|제?\d{1,3}호(?:의\d+)?(?=\s))(?:\s+:(?=\s))?)\s*(.+)")
+
+
+# 개요 번호: 'Ⅰ. 제목' 은 아래 내용을 한 단계 들이고, '1. 제목 : …' 은 제목까지만 굵게 한다(굵기는 하위 항목이 있는 목록에만, DOC_CSS)
+ROMAN = re.compile(r"([Ⅰ-Ⅻ]\.) (.+)")
+HEAD = re.compile(r"([^*`\[:→]{1,30}?)((?: :| →)(?: .*)?)")
+
+
 def nav_card(href: str, label: str) -> str:
     """목차의 박스 카드 하나: 번호 / 제목 / 끝 괄호나 '—' 뒤의 덧붙임."""
     no, name = re.fullmatch(r"((?:카드 )?\d+)\. (.+)", label).groups()
@@ -438,13 +453,23 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
     body: list[str] = []
     links: list[str] = []
     stack: list[tuple[int, str]] = []
-    title, tbl, code = "", [], None
+    ends: list[str] = []  # 열려 있는 항목을 닫는 태그(stack 과 짝)
+    title, tbl, code, outline = "", [], None, False
 
     def close(to: int = -1) -> None:
         while stack and stack[-1][0] > to:
-            body.append(f"</li></{stack.pop()[1]}>")
+            body.append(f"{ends.pop()}</{stack.pop()[1]}>")
 
-    for line in text.splitlines() + [""]:
+    def leave() -> None:
+        """목록과 'Ⅰ.' 구간을 모두 닫는다."""
+        nonlocal outline
+        close()
+        if outline:
+            body.append("</div>")
+        outline = False
+
+    lines = [*text.splitlines(), ""]
+    for i, line in enumerate(lines):
         if code is not None:
             if line.startswith("```"):
                 body.append(f"<pre>{html.escape(chr(10).join(code))}</pre>")
@@ -463,27 +488,45 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             body.append('<div class="t"><table><thead><tr>' + "".join(f"<th>{inline(c)}</th>" for c in t[0]["head"])
                         + f"</tr></thead><tbody>{rows}</tbody></table></div>")
             tbl = []
-        li = re.match(r"( *)([-*]|\d+\.) (.+)", line)
+        li = re.match(r"( *)([-*]|\d+[.)]) (.+)", line)
         h = re.match(r"(#{1,4}) (.+)", line)
         ask = re.fullmatch(r"- 출제 유형 : (.+)", line)
-        if ask:
-            close()
+        roman = ROMAN.fullmatch(line)
+        if roman:
+            leave()
+            body.append(f'<h4 class="o"><span>{roman[1]}</span>{inline(roman[2])}</h4><div class="o">')
+            outline = True
+        elif ask:
+            leave()
             body.append(f'<div class="ask"><b>출제 유형</b><p>{inline(ask[1])}</p></div>')
         elif li:
-            depth, kind = len(li[1]), "ul" if li[2] in "-*" else "ol"
+            depth, kind = len(li[1]), "ul" if li[2] in "-*" or li[2][-1] == ")" else "ol"
             close(depth)
             if stack and stack[-1][0] == depth and stack[-1][1] != kind:
                 close(depth - 1)
             if stack and stack[-1][0] == depth:
-                body.append("</li>")
+                body.append(ends.pop())
             else:
                 body.append(f"<{kind}>")
                 stack.append((depth, kind))
             # 번호가 있으면 글머리표를 빼고 그 자리에 번호를 둔다(번호와 글머리표 중 하나만)
-            num = f' value="{li[2][:-1]}"' if kind == "ol" else ' class="n"' if NUMBERED.match(li[3]) else ""
-            body.append(f"<li{num}>{inline(li[3])}")
+            item = li[3] if li[2] in "-*" else f"{li[2]} {li[3]}"
+            m = MARKER.fullmatch(item) if li[2] not in "-*" or NUMBERED.match(item) else None
+            if m:
+                no, rest = f"<b>{m[2]}</b>" if m[1] else m[2], inline(m[1] + m[3])
+                top = re.fullmatch(r"\d+\.", m[2])
+                mark = ' class="d"' if top else ""
+                head = HEAD.fullmatch(m[3]) if top and not m[1] else None
+                if head:
+                    rest = f'<span class="h">{inline(head[1])}</span>{inline(head[2])}'
+                elif top and re.match(rf" {{{depth + 1},}}([-*]|\d+[.)]) ", lines[i + 1]):
+                    rest = f'<span class="h">{rest}</span>'
+                body.append(f'<li class="n"><span{mark}>{no}</span><div>{rest}')
+            else:
+                body.append(f"<li{' class="w"' if NUMBERED.match(item) else ''}>{inline(item)}")
+            ends.append("</div></li>" if m else "</li>")
         elif h:
-            close()
+            leave()
             lv, label, attr = len(h[1]), inline(h[2]), ""
             if lv == 1 and not title:
                 title = plain(h[2])
@@ -496,18 +539,18 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             if lv == 1 and nav:
                 body.append("<!--nav-->")
         elif line.startswith("```"):
-            close()
+            leave()
             code = []
         elif line.startswith(">"):
-            close()
+            leave()
             body.append(f"<blockquote>{inline(line[1:].strip())}</blockquote>")
         elif re.fullmatch(r"-{3,}", line):
-            close()
+            leave()
             body.append("<hr>")
         elif line.strip():
-            close()
+            leave()
             body.append(f"<p>{inline(line.strip())}</p>")
-    close()
+    leave()
     need(title and code is None, "문서 제목 또는 코드 묶음")
     page = "".join(body).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f"<nav>{''.join(links)}</nav>")
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -627,7 +670,7 @@ def main() -> None:
         pages[name] = link_refs(pages[name], name, where)
     # 시작 기준의 날짜 → 그날의 '오늘' 화면, 100선 목차의 제목 → 그 문항
     pages["start"] = re.sub(r"(?<=<td>)\d{4}-\d\d-\d\d(?=</td>)", lambda m: link(f"d={m[0]}", m[0]), pages["start"])
-    pages["items"] = re.sub(r'(<li value="(\d+)">)<b>(.+?)</b>',
+    pages["items"] = re.sub(r'(<li class="n"><span class="d">(\d+)\.</span><div>)<b>(.+?)</b>',
                             lambda m: m[1] + link(where["100선 "][int(m[2])][0], m[3], f"q{m[2]}"), pages["items"])
     need(pages["items"].count("open=sum/") >= 100, "100선 목차의 문항 링크")
     need(pages["start"].count('href="eia:d=') == len(start["days"]), "시작 기준의 날짜 링크")

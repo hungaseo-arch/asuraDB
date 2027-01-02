@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // ② 계획 — 단계, 그 아래 접는 카드 5개(모의와 목표 점수 · 시험 일정 · 법령 확인 · 날짜별 볼 자료 · 주차표)
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { ChevronDown } from 'lucide-vue-next';
 import Badge from '@/components/ui/Badge.vue';
 import { cn } from '@/lib/utils';
 import EiaFold from '@/components/eia/EiaFold.vue';
 import EiaLink from '@/components/eia/EiaLink.vue';
+import EiaScroll from '@/components/eia/EiaScroll.vue';
 import EiaRefs from '@/components/eia/EiaRefs.vue';
-import { CARD, H2, TEXT_BTN, TH } from '@/components/eia/ui';
+import { CARD, H2, LINK, SMALL_BTN, TH } from '@/components/eia/ui';
+import { refsText } from '@/components/eia/refs';
 import { daysBetween, docHref, shortDay, type EiaStudy } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy; today: string }>();
@@ -19,12 +21,17 @@ const when = (from: string, to: string): When => (to < props.today ? 'past' : fr
 const openPhase = props.data.plan.phases.find(p => p.to >= props.today)?.no;
 const nextEvent = computed(() => plan.value.events.find(e => e.days[e.days.length - 1] >= props.today));
 
+/** 막대를 누르면 아래 그 단계를 펴고 초점을 옮긴다 */
+async function showPhase(no: number) {
+  const el = document.getElementById(`eia-phase-${no}`) as HTMLDetailsElement;
+  el.open = true;
+  await nextTick();
+  el.querySelector('summary')?.focus();
+}
+
 // 오늘이나 다음 공부일을 펼쳐 둔다
 const nextDay = props.data.start.days.find(d => d.date >= props.today);
 const opened = ref(nextDay?.date ?? '');
-const count = (d: EiaStudy['start']['days'][number]) => [
-  d.cards.length && `카드 ${d.cards.join('·')}`, d.items.length && `100선 ${d.items.join('·')}`, d.extra.length && `보강 ${d.extra.join('·')}`,
-].filter(Boolean).join(' / ');
 
 // 접힌 카드에 보일 한 줄
 const nextLaw = computed(() => plan.value.laws.find(l => l.date >= props.today));
@@ -42,26 +49,26 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
         <EiaLink :href="docHref('plan')">계획 원문</EiaLink>
       </div>
       <!-- 막대 길이 = 배정 시간 -->
-      <div class="mt-3 hidden gap-1 sm:flex" aria-hidden="true">
-        <div
-          v-for="p in plan.phases" :key="p.no" :style="{ flex: `${p.hours} 1 0` }"
-          :class="cn('min-w-12 rounded-md px-2 py-2 text-center text-xs',
-                     when(p.from, p.to) === 'now' ? 'bg-primary font-semibold text-primary-foreground'
-                     : when(p.from, p.to) === 'past' ? 'bg-secondary text-muted-foreground' : 'bg-primary-soft text-primary-soft-foreground')"
-        >{{ p.no }}<span class="block tabular-nums">{{ p.hours }}h</span></div>
+      <div class="mt-3 hidden gap-1 sm:flex" role="group" aria-label="단계별 배정 시간">
+        <button
+          v-for="p in plan.phases" :key="p.no" :style="{ flex: `${p.hours} 1 0` }" type="button" :aria-label="`${p.no}단계 ${p.hours}시간, ${p.name} 내용 보기`" :title="`${p.no}단계 ${p.name}`" @click="showPhase(p.no)"
+          :class="cn('min-h-11 min-w-20 rounded-md border px-1.5 py-1.5 text-center text-xs transition-colors hover:border-primary',
+                     when(p.from, p.to) === 'now' ? 'border-primary bg-primary font-semibold text-primary-foreground'
+                     : when(p.from, p.to) === 'past' ? 'border-transparent bg-secondary text-muted-foreground' : 'border-transparent bg-primary-soft text-primary-soft-foreground')"
+        ><span class="block">{{ p.no }}단계</span> <span class="block tabular-nums">{{ p.hours }}시간</span></button>
       </div>
       <!-- 지금 단계만 펼쳐 둔다 -->
       <ol class="mt-3 divide-y divide-border">
         <li v-for="p in plan.phases" :key="p.no">
-          <details :open="p.no === openPhase" class="group/phase text-sm">
+          <details :id="`eia-phase-${p.no}`" :open="p.no === openPhase" class="group/phase text-sm">
             <summary class="flex cursor-pointer list-none items-center gap-3 rounded-lg py-3 transition-colors hover:bg-secondary [&::-webkit-details-marker]:hidden">
               <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span class="font-semibold">{{ p.no }}단계 {{ p.name }}</span>
-                <span class="tabular-nums text-muted-foreground">{{ shortDay(p.from) }} ~ {{ shortDay(p.to) }} · {{ p.hours }}시간</span>
+                <span class="tabular-nums text-muted-foreground">{{ shortDay(p.from) }} ~ {{ shortDay(p.to) }}<span class="sm:hidden"> · {{ p.hours }}시간</span></span>
+                <Badge v-if="when(p.from, p.to) === 'now'" variant="info">진행 중</Badge>
+                <span v-else-if="when(p.from, p.to) === 'past'" class="text-muted-foreground">지남</span>
               </span>
-              <Badge v-if="when(p.from, p.to) === 'now'" variant="info" class="shrink-0">진행 중</Badge>
-              <span v-else-if="when(p.from, p.to) === 'past'" class="shrink-0 text-muted-foreground">지남</span>
-              <ChevronDown :size="16" class="shrink-0 text-muted-foreground transition-transform group-open/phase:rotate-180" aria-hidden="true" />
+              <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform group-open/phase:rotate-180" aria-hidden="true" />
             </summary>
             <ul class="max-w-[75ch] list-disc space-y-1 pb-3 pl-5">
               <li v-for="b in p.body" :key="b">{{ b }}</li>
@@ -74,18 +81,18 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
 
     <EiaFold title="모의·점검과 목표 점수" :hint="nextEvent ? `다음 ${eventDays(nextEvent)} ${nextEvent.label}` : '모두 마침'">
       <template v-if="nextEvent" #badge><Badge variant="info">{{ dDay(nextEvent.days[0]) || '진행 중' }}</Badge></template>
-      <div class="overflow-x-auto" tabindex="0" role="region" aria-label="모의·점검 일정">
+      <EiaScroll label="모의·점검 일정">
         <table class="w-full text-sm">
           <thead><tr class="border-b border-border"><th :class="TH">날짜</th><th :class="TH">내용</th><th :class="TH">목표</th></tr></thead>
           <tbody>
             <tr v-for="e in plan.events" :key="e.days[0]" :class="cn('border-b border-border align-top', e.days[e.days.length - 1] < today && 'text-muted-foreground')">
-              <td class="whitespace-nowrap py-2 pr-3 tabular-nums">{{ eventDays(e) }}</td>
+              <td class="whitespace-nowrap py-2 pr-3 tabular-nums"><template v-for="(d, i) in e.days" :key="d">{{ i ? ', ' : '' }}<button type="button" :class="LINK" @click="$emit('date', d)">{{ shortDay(d) }}<span class="sr-only"> 화면 열기</span></button></template></td>
               <td class="py-2 pr-3">{{ e.label }} <Badge v-if="e === nextEvent" variant="info">{{ dDay(e.days[0]) || '진행 중' }}</Badge></td>
               <td class="py-2">{{ e.goal ?? '–' }}</td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </EiaScroll>
     </EiaFold>
 
     <EiaFold title="접수·시험·면접(KST)" :hint="`${plan.exam.round} 필기 ${shortDay(plan.exam.date)}`">
@@ -107,18 +114,18 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
       </dl>
     </EiaFold>
 
-    <EiaFold title="날짜별 볼 자료 제안" :hint="nextDay ? `${nextDay.date === today ? '오늘' : '다음'} ${shortDay(nextDay.date)} ${nextDay.subject} · ${count(nextDay)}` : '모두 지남'">
+    <EiaFold title="날짜별 볼 자료 제안" :hint="nextDay ? `${nextDay.date === today ? '오늘' : '다음'} ${shortDay(nextDay.date)} ${nextDay.subject} · ${refsText(data, nextDay)}` : '모두 지남'">
       <ul class="divide-y divide-border text-sm">
         <li v-for="d in data.start.days" :key="d.date" :class="d.date < today && 'text-muted-foreground'">
           <button type="button" class="flex w-full items-center gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-secondary pointer-coarse:min-h-11" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
             <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
-              <span class="w-20 tabular-nums">{{ shortDay(d.date) }}</span><b class="w-12 font-semibold">{{ d.subject.replace(' 과목', '') }}</b><span class="tabular-nums">{{ count(d) }}</span>
+              <span class="w-20 tabular-nums">{{ shortDay(d.date) }}</span><b class="min-w-12 font-semibold">{{ d.subject }}</b><span class="min-w-0 wrap-anywhere">{{ refsText(data, d) }}</span>
             </span>
-            <ChevronDown :size="16" :class="cn('shrink-0 text-muted-foreground transition-transform', opened === d.date && 'rotate-180')" aria-hidden="true" />
+            <ChevronDown :class="cn('size-4 shrink-0 text-muted-foreground transition-transform', opened === d.date && 'rotate-180')" aria-hidden="true" />
           </button>
           <div v-if="opened === d.date" class="mb-3 rounded-lg bg-secondary px-3 pb-1 text-foreground">
             <EiaRefs :data="data" :refs="d" />
-            <button type="button" :class="[TEXT_BTN, '-ml-2']" @click="$emit('date', d.date)">{{ shortDay(d.date) }} 화면 열기</button>
+            <button type="button" :class="SMALL_BTN" @click="$emit('date', d.date)">{{ shortDay(d.date) }} 화면 열기</button>
           </div>
         </li>
       </ul>
@@ -126,7 +133,7 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
     </EiaFold>
 
     <EiaFold :title="`${data.weeks.length}주 주차표`" :hint="thisWeek && `이번 주 ${thisWeek.no}주차 · ${shortDay(thisWeek.from)} ~ ${shortDay(thisWeek.to)}`">
-      <div class="overflow-x-auto" tabindex="0" role="region" aria-label="주차표">
+      <EiaScroll label="주차표">
         <table class="w-full text-sm">
           <thead><tr class="border-b border-border"><th :class="TH">주차</th><th :class="TH">기간</th><th :class="TH">단계</th><th :class="cn(TH, 'min-w-52')">계획</th><th :class="cn(TH, 'min-w-32')">진도율</th></tr></thead>
           <tbody>
@@ -142,7 +149,7 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
             </tr>
           </tbody>
         </table>
-      </div>
+      </EiaScroll>
       <p class="mt-3 flex flex-wrap gap-x-5"><EiaLink :href="docHref('weeks')">주차별 진도기록</EiaLink><EiaLink :href="docHref('ledger')">일일 진도원장</EiaLink></p>
     </EiaFold>
   </div>

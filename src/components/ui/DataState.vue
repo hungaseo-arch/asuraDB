@@ -13,6 +13,8 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   empty?: boolean;
   loadingText?: string;
+  /** 로딩 글자를 눈에도 보인다 — 자료가 커서 몇 초 걸리는 화면에 */
+  showLoading?: boolean;
   emptyText?: string;
   /** 로딩 스켈레톤 높이 (Tailwind 클래스) */
   skeletonClass?: string;
@@ -21,6 +23,7 @@ const props = withDefaults(defineProps<{
   error: null,
   empty: false,
   loadingText: '불러오는 중…',
+  showLoading: false,
   emptyText: '표시할 자료가 없습니다.',
   skeletonClass: 'h-24',
 });
@@ -29,8 +32,8 @@ defineEmits<{ retry: [] }>();
 </script>
 
 <template>
-  <div v-if="props.loading" :class="['rounded-xl bg-muted animate-pulse', props.skeletonClass]">
-    <span class="sr-only" role="status" aria-live="polite">{{ props.loadingText }}</span>
+  <div v-if="props.loading" :class="['rounded-xl bg-muted', props.showLoading ? 'grid place-items-center' : 'animate-pulse', props.skeletonClass]">
+    <span :class="props.showLoading ? 'text-sm font-medium text-foreground' : 'sr-only'" role="status" aria-live="polite">{{ props.loadingText }}</span>
   </div>
 
   <div
@@ -40,10 +43,10 @@ defineEmits<{ retry: [] }>();
   >
     <TriangleAlert :size="20" class="text-destructive" />
     <p class="text-sm font-semibold text-foreground">자료를 불러오지 못했습니다</p>
-    <p class="text-xs text-muted-foreground break-all max-w-md">{{ props.error }}</p>
+    <p class="text-xs text-muted-foreground break-keep wrap-anywhere max-w-md">{{ props.error }}</p>
     <button
       type="button"
-      class="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors"
+      class="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent transition-colors pointer-coarse:min-h-11"
       @click="$emit('retry')"
     >
       <RotateCw :size="13" /> 다시 시도

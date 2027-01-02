@@ -386,9 +386,14 @@ const route = useRoute();
 // 라우트가 바뀌면 ① 열린 메뉴를 닫고 ② 본문 스크롤을 맨 위로 되돌린다.
 // 스크롤 컨테이너가 window 가 아니라 <main> 이라 라우터 scrollBehavior 로는 처리되지 않는다.
 const mainEl = ref<HTMLElement | null>(null);
+const studyAt = () => (route.name === 'eia-study' ? `eia ${route.query.tab ?? ''} ${route.query.d ?? ''}` : '');
+let scrolledAt = studyAt();
 watch(() => route.fullPath, () => {
   closeGroups();
-  mainEl.value?.scrollTo({ top: 0 });
+  // 환평준비에서 찾는 말·열린 창만 바뀐 때는 보던 자리를 지킨다
+  const at = studyAt();
+  if (!at || at !== scrolledAt) mainEl.value?.scrollTo({ top: 0 });
+  scrolledAt = at;
 });
 
 function isActive(to: string, exact?: boolean): boolean {

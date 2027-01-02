@@ -17,6 +17,8 @@ export function canUseEiaStudy(session: Session | null): boolean {
 
 export interface Question { code: string; min: number; points: number; tag: string; text: string }
 export interface Rubric { code: string; basis: string | null; rows: { points: number; what: string }[] }
+/** 채점할 때 볼 것 — 답안작성기준의 「채점 체크」. mock = 모의에서 그 형식의 배점 */
+export interface Scoring { name: string; mock: string; checks: string[] }
 export interface Check { when: string; code: string; first: string; heads: string; basis: string }
 export interface SheetDay {
   no: number; date: string; subject: string;
@@ -37,8 +39,8 @@ export interface SubjectMap {
 interface Branch { title: string | null; nodes: string[][] }
 export interface Episode {
   ep: string; name: string; summary: boolean; script: boolean; date: string | null; items: number[];
-  /** 음원 구간(문항 번호와 시작 초). 음원이 없으면 null */
-  chapters: { no: number; at: number }[] | null;
+  /** 음원의 구글 드라이브 주소(본인 계정으로만 열린다). 음원이 없으면 null */
+  audio: string | null;
 }
 export interface EiaStudy {
   builtAt: string;
@@ -54,6 +56,8 @@ export interface EiaStudy {
   };
   weeks: { no: number; from: string; to: string; phase: number; plan: string; done: boolean; rate: string }[];
   sheet: SheetDay[];
+  /** 채점표가 없는 날에 볼 것 */
+  scoring: Scoring[];
   reviews: { due: string; step: number; from: string; subject: string; codes: string[] }[];
   reviewSteps: number[];
   maps: SubjectMap[];
@@ -61,6 +65,8 @@ export interface EiaStudy {
   cards: { no: number; title: string }[];
   extra: { no: number; title: string }[];
   laws: Record<string, string>;
+  /** 법·시행령·시행규칙의 조문. doc 은 문서 이름, at 은 문서 안 위치 */
+  articles: { doc: string; no: string; title: string; at: string }[];
   /** 시작 기준 노트 — 시작 전에 볼 것과 날짜별 볼 자료 */
   start: {
     prep: ({ what: string; todo: string; min: string } & Refs)[];
@@ -71,31 +77,90 @@ export interface EiaStudy {
   checks: string[];
 }
 
+/** 화면이 그리는 데 꼭 필요한 항목. 하나라도 없으면 자료 파일이 잘못된 것으로 본다 */
+const LISTS = ['weeks', 'sheet', 'scoring', 'reviews', 'reviewSteps', 'maps', 'items', 'cards', 'extra', 'articles', 'episodes', 'checks'] as const;
+const complete = (d: Partial<EiaStudy> | null) => !!d && !!d.builtAt && !!d.plan?.exam && !!d.plan.span && Array.isArray(d.plan.phases) && Array.isArray(d.plan.events)
+  && Array.isArray(d.plan.daily) && !!d.start?.days && !!d.start.prep && !!d.laws && LISTS.every(k => Array.isArray(d[k])) && d.maps!.length > 0;
+
+/** 과목은 어디서나 짧은 이름으로 쓴다. 정식 이름은 과목 지도와 오늘의 정보에 한 번씩 나온다 */
+const SHORT: Record<string, string> = { 환경정책: '정책', 국토환경계획: '국토', 환경영향평가실무: '실무', 환경영향평가제도: '제도' };
+export const shortSubject = (s: string) => SHORT[s] ?? s;
+
 const DEV_BASE = `${import.meta.env.BASE_URL}__eia`;
 const BUCKET = 'eia-study';
 
+/** 자료를 열지 못한 까닭. 화면은 kind 로 다음에 할 일을 고른다 */
+export class EiaFileError extends Error {
+  constructor(readonly kind: 'missing' | 'network' | 'server' | 'auth' | 'broken') {
+    super({
+      missing: '없는 문서입니다. 자료 탭에서 다시 골라 주세요.',
+      network: '인터넷 연결을 확인한 뒤 다시 시도해 주세요.',
+      server: '자료 서버가 잠시 답하지 않습니다. 인터넷 연결은 괜찮으니 1~2분 뒤 다시 시도해 주세요.',
+      broken: '자료 파일이 잘못되었습니다. 다시 시도해도 같으면 자료를 새로 올려야 합니다. 적어 둔 기록은 그대로 있습니다.',
+      auth: '로그인 시간이 지났을 수 있습니다. 로그아웃한 뒤 다시 로그인해 주세요.',
+    }[kind]);
+  }
+}
+
+/** 저장소 오류를 가른다. 응답이 없으면(status 없음) 통신, 500 이상은 서버, 파일이 없으면 404, 나머지는 로그인 문제로 본다 */
+function storageError(e: unknown): EiaFileError {
+  const { status, statusCode } = (e ?? {}) as { status?: number; statusCode?: string };
+  if (status === undefined) return new EiaFileError('network');
+  if (status >= 500) return new EiaFileError('server');
+  return new EiaFileError(status === 404 || statusCode === '404' ? 'missing' : 'auth');
+}
+
 /** 자료 파일 하나를 읽는다 — 개발 서버는 로컬 사본, 배포본은 비공개 버킷(읽기 권한은 RLS 가 판정). */
-async function readFile(name: string): Promise<string> {
+async function readFile(name: string, seconds = 20): Promise<string> {
+  return inTime(download(name), seconds);
+}
+
+/** 연결은 됐는데 답이 오지 않는 망에서 끝없이 기다리지 않도록 통신 오류로 넘긴다 */
+function inTime<T>(work: Promise<T>, seconds: number): Promise<T> {
+  let timer = 0;
+  const late = new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new EiaFileError('network')), seconds * 1000); });
+  return Promise.race([work, late]).finally(() => window.clearTimeout(timer));
+}
+
+async function download(name: string): Promise<string> {
   if (import.meta.env.DEV) {
-    const res = await fetch(`${DEV_BASE}/${name}`);
-    if (res.status === 404) throw new Error('자료 사본이 없습니다. scripts/build_eia_study.py 를 먼저 실행해 주세요.');
-    if (!res.ok) throw new Error(`자료 사본을 읽지 못했습니다. (${res.status})`);
+    const res = await fetch(`${DEV_BASE}/${name}`).catch(() => null);
+    if (!res) throw new EiaFileError('network');
+    if (res.status >= 500) throw new EiaFileError('server');
+    if (!res.ok) throw new EiaFileError('missing');
     return res.text();
   }
   const { data, error } = await supabase.storage.from(BUCKET).download(name);
-  if (error || !data) throw new Error('자료를 읽지 못했습니다. 로그아웃한 뒤 다시 로그인해 주세요.');
+  if (error || !data) throw storageError(error);
   return data.text();
 }
 
 export async function loadEiaStudy(): Promise<EiaStudy> {
-  return JSON.parse(await readFile('study.json')) as EiaStudy;
+  const text = await readFile('study.json').catch((e) => {
+    if (!(e instanceof EiaFileError) || e.kind !== 'missing') throw e;
+    // 이 파일은 늘 있다. 안 보이면 개발 서버는 사본을 안 만든 것이고, 배포본은 읽을 권한이 없는 것이다
+    throw import.meta.env.DEV ? new Error('자료 사본이 없습니다. scripts/build_eia_study.py 를 먼저 실행해 주세요.') : new EiaFileError('auth');
+  });
+  let data: EiaStudy | null = null;
+  try { data = JSON.parse(text) as EiaStudy; } catch { /* 아래에서 함께 알린다 */ }
+  if (!data || !complete(data)) throw new EiaFileError('broken');
+  return data;
 }
 
-/** 음원·PDF 처럼 브라우저가 바로 여는 파일의 주소. 배포본은 6시간 동안만 쓸 수 있는 서명 주소다. */
+/** 본문 찾기 자료의 한 토막 — open·at 은 docUrl() 에 그대로 넣는다 */
+export interface FindRow { open: string; at: string; head: string; text: string }
+let findRows: Promise<FindRow[]> | null = null;
+/** 문서 본문. 찾기를 쓸 때 한 번만 읽고, 못 읽으면 다음에 다시 읽는다. */
+export function loadFind(): Promise<FindRow[]> {
+  findRows ??= readFile('find.json', 60).then(t => JSON.parse(t) as FindRow[]).catch((e) => { findRows = null; throw e; });
+  return findRows;
+}
+
+/** PDF 처럼 브라우저가 바로 여는 파일의 주소. 배포본은 6시간 동안만 쓸 수 있는 서명 주소다. */
 export async function fileUrl(name: string): Promise<string> {
   if (import.meta.env.DEV) return `${DEV_BASE}/${name}`;
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(name, 6 * 3600);
-  if (error || !data) throw new Error('파일을 열지 못했습니다. 로그아웃한 뒤 다시 로그인해 주세요.');
+  const { data, error } = await inTime(supabase.storage.from(BUCKET).createSignedUrl(name, 6 * 3600), 20);
+  if (error || !data) throw storageError(error);
   return data.signedUrl;
 }
 
@@ -113,7 +178,7 @@ export const isPdf = (name: unknown): boolean => typeof name === 'string' && /^p
 
 /** 문서 HTML. 문서 속 'eia:' 링크(빌더의 link())는 이 앱의 주소로 바꾼다. */
 export async function loadDoc(name: unknown): Promise<string> {
-  if (typeof name !== 'string' || !DOC.test(name)) throw new Error('없는 문서 주소입니다. 환평준비 화면에서 다시 열어 주세요.');
+  if (typeof name !== 'string' || !DOC.test(name)) throw new EiaFileError('missing');
   const app = `${location.origin}${import.meta.env.BASE_URL}#`;
   return (await readFile(`${name}.html`))
     .split('href="eia:open=').join(`href="${app}/eia-doc?open=`)
@@ -144,3 +209,6 @@ export function nextWeekday(d: string): string {
   while (weekdayIndex(n) > 4) n = addDays(n, 1);
   return n;
 }
+
+/** 문서 탭이 환평준비 화면이 아직 열려 있는지 묻는 통로 */
+export const APP_CHANNEL = 'eia-app';

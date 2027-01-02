@@ -4,11 +4,11 @@
 이 저장소는 공개라서 학습 자료·일정은 여기에 두지 않는다. 결과는 저장소 밖
 (기본 ~/.asuradb-eia)에 쓰고, 개발 서버(vite.config.ts 의 eiaStudyDev)가 그 폴더를 읽는다.
 
-    EIA_VAULT="<노트 폴더>" python3 scripts/build_eia_study.py [--out DIR] [--upload] [--audio]
+    EIA_VAULT="<노트 폴더>" python3 scripts/build_eia_study.py [--out DIR] [--upload]
 
 --upload 는 결과를 비공개 버킷 eia-study 에 올린다(배포본이 읽는 곳). 접속 정보는 환경변수나
 --env 로 지정한 .env 의 SUPABASE_URL · SUPABASE_SERVICE_KEY 를 쓴다.
-음원은 크고 거의 바뀌지 않으므로 --upload 에 --audio 를 같이 줄 때만 올린다.
+음원은 올리지 않는다. 노트 폴더가 구글 드라이브에 있으므로 드라이브 파일 주소만 study.json 에 적는다.
 
 원본 형식이 바뀌어 건수가 어긋나면 결과를 쓰지 않고 중단한다.
 """
@@ -17,9 +17,11 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
 import urllib.request
@@ -39,10 +41,10 @@ def need(ok: object, msg: str) -> None:
         sys.exit(f"중단: {msg}")
 
 
-KINDS = {".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8", ".pdf": "application/pdf", ".mp3": "audio/mpeg"}
+KINDS = {".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8", ".pdf": "application/pdf"}
 
 
-def upload(out: Path, env: Path | None, audio: bool) -> None:
+def upload(out: Path, env: Path | None) -> None:
     """study.json 과 요약서·문서를 비공개 버킷에 덮어쓴다. study.json 은 마지막에 올려 목록이 파일보다 앞서지 않게 한다."""
     text = env.expanduser().read_text(encoding="utf-8") if env else ""
 
@@ -52,14 +54,14 @@ def upload(out: Path, env: Path | None, audio: bool) -> None:
 
     base, key = cred("SUPABASE_URL").rstrip("/"), cred("SUPABASE_SERVICE_KEY")
     need(base.startswith("https://") and key, "SUPABASE_URL · SUPABASE_SERVICE_KEY 필요(--env)")
-    files = [*(sorted((out / "audio").glob("ep??.mp3")) if audio else []), *sorted((out / "sum").glob("ep??.html")),
-             *sorted((out / "doc").glob("*.html")), *sorted((out / "pdf").glob("*.pdf")), out / "study.json"]
+    files = [*sorted((out / "sum").glob("ep??.html")), *sorted((out / "doc").glob("*.html")),
+             *sorted((out / "pdf").glob("*.pdf")), out / "find.json", out / "study.json"]
     for f in files:
         req = urllib.request.Request(
             f"{base}/storage/v1/object/eia-study/{f.relative_to(out).as_posix()}", data=f.read_bytes(), method="POST",
             headers={"Authorization": f"Bearer {key}", "apikey": key, "Content-Type": KINDS[f.suffix],
                      "Cache-Control": "no-cache", "x-upsert": "true"})
-        with urllib.request.urlopen(req, timeout=300 if f.suffix == ".mp3" else 60) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             need(r.status == 200, f"업로드 {f.name} ({r.status})")
     print(f"업로드 {len(files)}개")
 
@@ -127,6 +129,20 @@ def full_date(mmdd: str, start: date) -> str:
     m, d = map(int, mmdd.split("-"))
     y = start.year if (m, d) >= (start.month, start.day) else start.year + 1
     return date(y, m, d).isoformat()
+
+
+def read_dates(s: str) -> str:
+    """화면에 보일 글의 날짜를 탭의 표기로 바꾼다. '02-18·19' → '2/18·19', '2027-08-21' → '2027년 8월 21일'."""
+    s = re.sub(r"(?<![\d-])(\d{4})-(\d\d)-(\d\d)(?![\d-])", lambda m: f"{m[1]}년 {int(m[2])}월 {int(m[3])}일", s)
+    return re.sub(r"(?<![\d-])(0\d|1[0-2])-([0-3]\d)((?:[·~][0-3]\d)*)(?![\d-])",
+                  lambda m: f"{int(m[1])}/{int(m[2])}" + re.sub(r"(?<=[·~])0", "", m[3]), s)
+
+
+def read_dates_in(rows: list[dict], *keys: str) -> None:
+    for r in rows:
+        for k in keys:
+            if r[k]:
+                r[k] = read_dates(r[k]) if isinstance(r[k], str) else [read_dates(x) for x in r[k]]
 
 
 def expand_dates(token: str, start: date) -> list[str]:
@@ -211,13 +227,23 @@ def parse_plan(text: str) -> dict:
             laws.append({"date": day if len(day) == 10 else full_date(day, start), "week": week, "what": plain(what)})
     audio = [{"date": d, "ep": e} for d, e in table(text, "날짜", "편")["rows"]]
     notes = [plain(x[2:]) for x in section(text, "시험 일정").splitlines() if x.startswith("- ")]
+    lowest = "점수가 가장 낮은 과목"
+    weekdays = [re.sub(r"진단 최저 과목", lowest, d) for d in wd.groups()]
+    for r in exam_rows:
+        r["when"] = r["when"].replace(f"{exam[2][:4]}-", "")   # 연도는 시험일 제목에 있다
+    read_dates_in(exam_rows, "when")
+    read_dates_in(phases, "body")
+    read_dates_in(laws, "what")
+    for x in laws:
+        # 편 번호는 작업할 때 쓰는 이름이라 화면에서는 문항으로 읽는다
+        x["what"] = re.sub(r"ep\d\d 제(\d+)문", r"100선 \1번", re.sub(r"\bep0?(\d+)는", r"100선 제\1편은", x["what"]))
     url = re.search(r"\]\((https://www\.keiti\.re\.kr/[^)]+)\)", text)
 
     return {
-        "exam": {"round": exam[1], "date": exam[2], "rows": exam_rows, "notes": notes, "url": url and url[1]},
+        "exam": {"round": exam[1], "date": exam[2], "rows": exam_rows, "notes": [read_dates(x) for x in notes], "url": url and url[1]},
         "span": {"from": m[1], "to": m[2], "days": int(m[3]), "hours": int(m[4])},
         "phases": phases, "events": events, "laws": laws, "audio": audio,
-        "daily": blocks, "weekdays": list(wd.groups()),
+        "daily": blocks, "weekdays": weekdays,
     }
 
 
@@ -231,6 +257,7 @@ def parse_weeks(text: str) -> list[dict]:
             "no": int(r[0]), "from": a, "to": b, "phase": int(phase), "plan": plain(plan),
             "done": "x" in r[3].lower(), "rate": plain(r[4]),
         })
+    read_dates_in(out, "plan", "rate")
     return out
 
 
@@ -272,7 +299,7 @@ def sheet_front(body: str, title: str) -> dict:
     need(qs, "실행지 문제")
     pick = re.search(r"고르는 순서[^\n]*\n((?:\d\. .+\n)+)", body)
     return {
-        "subject": title.split(" — ")[0], "steps": steps, "warm": plain(warm[1]), "talk": plain(talk[1]),
+        "subject": title.split(" — ")[0].replace("최저 점수 과목", "점수가 가장 낮은 과목"), "steps": steps, "warm": plain(warm[1]), "talk": plain(talk[1]),
         "quote": plain(quote[1]) if quote else None, "questions": qs,
         "pick": [plain(x[3:]) for x in pick[1].splitlines()] if pick else [],
     }
@@ -293,6 +320,17 @@ def sheet_back(body: str) -> dict:
     line = re.search(r"```text\n(.+?)\n```", body, re.S)
     need(line, "봇 문안")
     return {"rubrics": rubrics, "refs": ref and ref["rows"], "checks": checks, "line": line[1]}
+
+
+def parse_scoring(text: str) -> list[dict]:
+    """답안작성기준의 틀마다 있는 '채점 체크' — 채점표가 없는 날(240분판·모의)의 채점에 쓴다."""
+    out = []
+    for name, head, mock in (("단답", "틀 A. 단답 9점형", "25점(9+8+8)"), ("논술", "틀 C. 논술 25점형", "75점(25×3)")):
+        m = re.search(rf"^### {re.escape(head)}.*?^\| 채점 체크 \| (.+?) \|$", text, re.M | re.S)
+        need(m and "\n### " not in m[0], f"채점 체크 ({head})")
+        out.append({"name": name, "mock": mock, "checks": [plain(c) for c in m[1].split(" / ")]})
+    need("필수 1문제 9점 + 선택 2문제 8점 = 25점" in text and "3문제 × 25점 = 75점" in text, "모의 배점")
+    return out
 
 
 def reviews(sheet: list[dict]) -> list[dict]:
@@ -333,6 +371,12 @@ def ranges(s: str) -> list[int]:
     return out
 
 
+def read_see(see: str, extra: dict[int, str]) -> str:
+    """지도의 '볼 자료' 약칭을 읽는 이름으로 바꾼다. '보강5 §3·5' → 분야 이름, '보강B' → 보강 법령."""
+    see = re.sub(r"보강5 §([\d·~]+)", lambda m: "보강 분야 " + ", ".join(extra[n] for n in ranges(m[1])), see)
+    return re.sub(r",? ?보강([A-Z]\d?(?:·[A-Z]\d?)*)", lambda m: (" · " if m.start() else "") + "보강 법령" + (f" {m[1].count('·') + 1}건" if "·" in m[1] else ""), see)
+
+
 def parse_map(text: str) -> dict:
     title = re.search(r"^# (.+) 과목 지도", text, re.M)
     head = re.search(r"^> (\d)교시 (\S+) · 중심 주제(?:\(제안\))? : \*\*(.+?)\*\*", text, re.M)
@@ -368,22 +412,29 @@ def parse_figure(text: str) -> dict:
     return {"before": {"title": before, "nodes": sides["a"]}, "center": sides["c"][0], "after": {"title": after, "nodes": sides["b"]}}
 
 
-def parse_chapters(text: str, items: list[int]) -> list[dict]:
-    """음원 구간표('04:00  2. …') → 문항 번호와 시작 초. 구간 순서는 그 편의 문항 순서와 같다."""
-    at = [int(m) * 60 + int(s) for m, s in re.findall(r"^(\d+):(\d\d)  \d+\. ", text, re.M)]
+def drive_url(p: Path) -> str:
+    """구글 드라이브 데스크톱이 파일에 달아 둔 ID → 드라이브 주소. 공유 설정은 바꾸지 않으므로 본인 계정으로만 열린다."""
+    r = subprocess.run(["xattr", "-p", "com.google.drivefs.item-id#S", str(p)], capture_output=True, text=True)
+    need(re.fullmatch(r"[\w-]{20,}", r.stdout.strip()), f"드라이브 파일 ID({p.name})")
+    return f"https://drive.google.com/file/d/{r.stdout.strip()}/view"
+
+
+def parse_chapters(text: str, items: list[int]) -> dict[int, str]:
+    """음원 구간표('04:00  2. …') → 문항 번호별 시작 시각. 구간 순서는 그 편의 문항 순서와 같다."""
+    at = [(int(m), s) for m, s in re.findall(r"^(\d+):(\d\d)  \d+\. ", text, re.M)]
     need(len(at) == len(items) and at == sorted(at), "음원 구간표")
-    return [{"no": n, "at": t} for n, t in zip(items, at)]
+    return {n: f"{m}:{s}" for n, (m, s) in zip(items, at)}
 
 
-def script_text(text: str, items: list[dict]) -> str:
-    """대본의 '○ 번째 문제입니다' 앞에 문항 제목을 넣어 목차와 위치를 만든다."""
+def script_text(text: str, items: list[dict], at: dict[int, str]) -> str:
+    """대본의 '○ 번째 문제입니다' 앞에 문항 제목과 음원 시작 시각을 넣어 목차와 위치를 만든다."""
     rest = iter(items)
     out = []
     for line in text.splitlines():
         if re.match(r"진행자: .{0,16}번째 문제", line):
             i = next(rest, None)
             need(i, "대본의 문항 수")
-            out += [f"## {i['no']}. {i['title']}", ""]
+            out += [f"## {i['no']}. {i['title']}" + (f" ({at[i['no']]})" if at else ""), ""]
         out.append(re.sub(r"^(진행자|해설자): ", r"**\1** ", line))
     need(next(rest, None) is None, "대본의 문항 수")
     return "\n".join(out)
@@ -403,7 +454,7 @@ def parse_refs(s: str) -> dict:
 def parse_start(text: str) -> dict:
     prep = [{"what": plain(r[1]), "todo": plain(r[2]), "min": plain(r[3]), **parse_refs(r[1])}
             for r in table(text, "순서", "볼 자료")["rows"]]
-    days = [{"date": r[0], "subject": plain(r[1]), **parse_refs(r[2])} for r in table(text, "날짜", "과목")["rows"]]
+    days = [{"date": r[0], "subject": plain(r[1]).replace("최저 과목", "점수가 가장 낮은 과목"), **parse_refs(r[2])} for r in table(text, "날짜", "과목")["rows"]]
     need(prep and days, "시작 기준 표")
     for d in days:
         need(date.fromisoformat(d["date"]).weekday() < 5, f"시작 기준의 주말 날짜 ({d['date']})")
@@ -414,34 +465,60 @@ def parse_start(text: str) -> dict:
 
 # ── 문서: 노트를 브라우저에서 바로 읽는 HTML 로 ─────────────────────────────
 
-DOC_CSS = """
-*{box-sizing:border-box}html{background:#eef2ef;scroll-behavior:auto}
-body{max-width:860px;margin:24px auto;padding:28px 34px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.12);color:#222;
-font:15px/1.65 "Noto Sans KR","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
-h1{color:#174332;font-size:24px;line-height:1.35;margin:0 0 12px}
-h2{background:#174332;color:#fff;font-size:18px;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
-h3{color:#174332;font-size:18px;line-height:1.45;margin:24px 0 8px}h4,h5{color:#174332;font-size:16px;line-height:1.5;margin:18px 0 6px}h5{font-size:15px}b{color:#174332}mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}a{color:#174332}
+# 화면 사본의 색 이름표. 표준 문서(DOC_CSS)와 인쇄용 원본(요약서·실행지)의 사본이 함께 쓴다.
+# 이름: (화면에 쓸 색, 원본에서 이 색으로 모을 값들)
+PALETTE = {
+    "ink": ("#222", "#222 #333 #1f2a25"), "muted": ("#56615a", "#56615a #444 #555 #5f5f5f #666 #6b6b6b #777 #888 #999"),
+    "page": ("#fff", "#fff #ffffff"), "brand": ("#174332", "#174332"), "label": ("#4a6b5b", "#4a6b5b"), "on-brand": ("#d6e6dc", "#d6e6dc #cfe0d5"),
+    "soft": ("#eef2ef", "#eef2ef"), "soft2": ("#f4f8f5", "#f4f8f5 #f4f6f4 #f6f6f6 #f7f7f7"), "tint": ("#e3eee7", "#e3eee7 #e8f0eb"), "hover": ("#dfe9e3", "#dfe9e3"),
+    "line": ("#d5dcd7", "#d5dcd7 #e3e3e3"), "card-line": ("#c7dbcf", "#c7dbcf #cbd6cf #d3e2d8 #bcd3c4"), "edge": ("#9fc0ad", "#9fc0ad #9fb5a8"), "mid": ("#5f8f74", "#5f8f74"),
+    "off": ("#9a9a9a", "#9a9a9a #aaa #bbb #ccc"), "off-soft": ("#eee", "#eee"),
+    # 제도 색: 전략 파랑 · 환평 보라 · 소규모 황토
+    "sea": ("#2b5c8a", "#2b5c8a"), "sea-edge": ("#9db6d1", "#9db6d1"), "sea-soft": ("#f2f6fb", "#f2f6fb #e6eef7"),
+    "eia": ("#6b4c9a", "#6b4c9a"), "eia-edge": ("#b8a5d0", "#b8a5d0 #d8cde8"), "eia-soft": ("#f6f2fa", "#f6f2fa #efe9f6"),
+    "small": ("#93650c", "#93650c"), "small-edge": ("#d2b77e", "#d2b77e #e2cc9c"), "small-soft": ("#fbf6ea", "#fbf6ea #f7efdc"),
+    # 차이 키워드와 문제점
+    "key": ("#b5481a", "#b5481a #c0501f"), "on-brand-key": ("#ffb38a", "#ffb38a"),
+    "warn": ("#7a3e00", "#7a3e00 #5a3000"), "warn-edge": ("#b9875a", "#b9875a"), "warn-soft": ("#fbf4ec", "#fbf4ec"),
+}
+COLOR = {old: f"var(--{name})" for name, (_, olds) in PALETTE.items() for old in olds.split()}
+ROOT = ":root{" + ";".join(f"--{name}:{value}" for name, (value, _) in PALETTE.items()) + "}"
+
+DOC_CSS = ROOT + """
+*{box-sizing:border-box}html{background:var(--soft);scroll-behavior:auto}
+body{max-width:860px;margin:24px auto;padding:28px 34px;background:var(--page);box-shadow:0 1px 6px rgba(0,0,0,.12);color:var(--ink);
+font:.9375rem/1.65 Pretendard,-apple-system,BlinkMacSystemFont,system-ui,Roboto,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+h1{color:var(--brand);font-size:1.5rem;line-height:1.35;margin:0 0 12px}
+h2{background:var(--brand);color:var(--page);font-size:1.125rem;line-height:1.45;margin:28px 0 10px;padding:7px 14px;scroll-margin-top:8px}
+h3{color:var(--brand);font-size:1.125rem;line-height:1.45;margin:24px 0 8px}h4,h5{color:var(--brand);font-size:1rem;line-height:1.5;margin:18px 0 6px}h5{font-size:.9375rem}b{color:var(--brand)}mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}a{color:var(--brand)}
 ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li ul,li ol{margin:2px 0 6px}
 ol:has(>li.n),ul:has(>li.n){display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:.45em;padding-left:4px}
 :has(>li.n)>li:not(.n){grid-column:2}li.n{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
 li.w{list-style:none;text-indent:-1.3em}:has(>li.n)>li.w:not(.n){grid-column:1/-1;padding-left:1.3em}li.w>ul,li.w>ol,li.w a.r{text-indent:0}
-h4.o{display:flex;column-gap:.3em;margin:18px 0 6px;font-size:17px;line-height:1.5;color:#174332}h4.o span{flex:none;min-width:1.5em}div.o{margin-left:22px}
+h4.o{display:flex;column-gap:.3em;margin:18px 0 6px;font-size:1.0625rem;line-height:1.5;color:var(--brand)}h4.o span{flex:none;min-width:1.5em}div.o{margin-left:22px}
 :is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n,div.o>ol>li.n{margin-top:8px}
-:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>.d,:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>div>.h,div.o>ol>li.n>.d,div.o>ol>li.n>div>.h{font-size:16px;font-weight:700}
-blockquote{margin:8px 0;padding:8px 14px;background:#eef2ef;border-left:4px solid #174332}
-.t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:14px}
-th,td{border:1px solid #d5dcd7;padding:6px 9px;vertical-align:top;text-align:left;overflow-wrap:break-word}.k{white-space:nowrap}th{background:#f4f6f4;color:#174332}
-code{background:#eef2ef;padding:1px 4px}pre{background:#eef2ef;padding:10px 14px;overflow-x:auto}hr{border:0;border-top:1px solid #d5dcd7;margin:20px 0}
-.src{color:#6b756f;font-size:12px}
-.ask{margin:12px 0 14px;padding:11px 15px;border:1px solid #9fb5a8;border-radius:8px;background:#eef2ef}.ask b{display:block;font-size:12px}.ask p{margin:2px 0 0;font-weight:600}.ask .src{font-weight:400}
+:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>.d,:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>div>.h,div.o>ol>li.n>.d,div.o>ol>li.n>div>.h{font-size:1rem;font-weight:700}
+blockquote{margin:8px 0;padding:8px 14px;background:var(--soft);border-left:4px solid var(--brand)}
+.t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:.875rem}
+th,td{border:1px solid var(--line);padding:6px 9px;vertical-align:baseline;text-align:left;overflow-wrap:break-word}.k{white-space:nowrap}th{background:var(--soft2);color:var(--brand)}
+code{background:var(--soft);padding:1px 4px}pre{background:var(--soft);padding:10px 14px;overflow-x:auto}hr{border:0;border-top:1px solid var(--line);margin:20px 0}
+.src{color:var(--muted);font-size:.75rem}.src a.r{display:inline-block;max-width:100%;min-width:0;padding:0;margin:0;text-align:left;font-weight:400;color:inherit;text-decoration-color:var(--edge)}.src a.r:is(:hover,:focus-visible){color:var(--brand)}
+details>summary{padding:11px 14px;border:1px solid var(--card-line);border-radius:8px;cursor:pointer;font-weight:700;color:var(--brand)}summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+:is(.t,pre):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.ask{margin:12px 0 14px;padding:11px 15px;border:1px solid var(--edge);border-radius:8px;background:var(--soft)}.ask b{display:block;font-size:.75rem}.ask p{margin:2px 0 0;font-weight:600}.ask .src{font-weight:400}
 nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 8px}
-nav a{display:block;padding:11px 13px;border:1px solid #cbd6cf;border-radius:8px;background:#fff;text-decoration:none;font-size:14px;line-height:1.5;color:#222;break-inside:avoid}
-nav a:hover{background:#eef2ef;border-color:#174332}nav a:focus-visible{outline:2px solid #174332;outline-offset:2px}
-nav i{display:block;font-style:normal;font-size:12px;font-weight:700;color:#4a6b5b}nav b{display:block}nav small{display:block;margin-top:3px;font-size:12px;color:#5b665f}
-a.r{display:inline-block;padding:2px 5px;border-radius:4px;font-weight:600;text-underline-offset:3px}a.r:hover,a.r:focus-visible{background:#dfe9e3}
+nav a{display:block;padding:11px 13px;border:1px solid var(--card-line);border-radius:8px;background:var(--page);text-decoration:none;font-size:.875rem;line-height:1.5;color:var(--ink);break-inside:avoid}
+nav a:hover{background:var(--soft);border-color:var(--brand)}nav a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+nav i{display:block;font-style:normal;font-size:.75rem;font-weight:700;color:var(--label)}nav b{display:block}nav small{display:block;margin-top:3px;font-size:.75rem;color:var(--muted)}
+a.r{display:inline-block;padding:2px 5px;margin-inline:-5px;border-radius:4px;font-weight:600;text-underline-offset:3px}a.r:hover,a.r:focus-visible{background:var(--hover)}
 li.n>div>a.r:first-child{display:inline;margin-left:-5px}
-@media(max-width:640px){div.o{margin-left:10px}a.r{padding:5px 7px}li.n>div>a.r:first-child{margin-left:-7px}body{margin:0;padding:18px 16px}nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}nav a{padding:10px 11px}}
-@media print{html{background:#fff}body{margin:0;padding:0;box-shadow:none;max-width:none}}
+@media(max-width:640px),(pointer:coarse){.src+.comma{display:none}a.r{min-width:44px;padding:11px 7px;margin:-8px -7px;text-align:center}td a.r:not(:only-child){margin-inline:0}li.n>div>a.r:first-child{margin-left:-7px}td>a.r,li.n>div>a.r:first-child,a.solo{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}li.n>div>a.r:first-child,a.solo{justify-content:flex-start}li.n:has(>div>a.r:first-child){align-items:baseline}.src{display:block;margin:-8px 0 -4px}.src a.r{display:inline-block;padding:13px 4px;margin:0 -2px}}
+.rs{display:inline-flex;flex-wrap:wrap;align-items:center}.rs a.r{min-width:24px;margin:0;text-align:center}
+@media(max-width:640px),(pointer:coarse){td a.r,.rs a.r{margin-block:0}.rs a.r{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}}
+@media screen{@supports(overflow-anchor:auto){.part{display:flow-root;content-visibility:auto;contain-intrinsic-size:auto calc(var(--n)*.63px);margin-inline:-12px;padding-inline:12px}@media(max-width:640px){.part{contain-intrinsic-size:auto calc(var(--n)*1.2px)}}}}
+@media(max-width:640px){div.o{margin-left:10px}body{margin:0;padding:18px 16px}nav{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:8px}nav a{padding:11px}}
+@page{margin:12mm}
+@media print{#toc,#articles{display:none}html{background:var(--page)}body{margin:0;padding:0;box-shadow:none;max-width:none}}
 """
 
 
@@ -452,7 +529,7 @@ def inline(s: str) -> str:
     s = re.sub(r"==(.+?)==", r"<mark>\1</mark>", s.replace("==노란 강조==", "==밑줄 강조=="))  # 화면의 강조는 밑줄(DOC_CSS)
     s = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", s)
     s = re.sub(r"\[\[([^\]]+)\]\]", lambda m: m[1].split("/")[-1], s)
-    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
+    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a class="r" href="\2" target="_blank" rel="noopener">\1</a>', s)
     # 답안 뼈대 카드의 근거 표시([법 L12]) 는 옅게
     return re.sub(r"(\[(?:법|령|규|별|규별) L[^\]]+\])", r'<span class="src">\1</span>', s)
 
@@ -491,18 +568,20 @@ def columns(head: list[str], rows: list[list[str]]) -> tuple[list[str], int]:
 
 
 def nav_card(href: str, label: str) -> str:
-    """목차의 박스 카드 하나: 번호 / 제목 / 끝 괄호나 '—' 뒤의 덧붙임."""
-    no, name = re.fullmatch(NAV, label).groups()
+    """목차의 박스 카드 하나: 번호(있으면) / 제목 / 끝 괄호나 '—' 뒤의 덧붙임."""
+    hit = re.fullmatch(NAV, label)
+    no, name = hit.groups() if hit else ("", re.sub(r"\s*〔[^〕]*〕$", "", label))
     name = name.replace("·", "&#8288;·")  # 가운뎃점이 줄 맨 앞에 오지 않게
     m = re.fullmatch(r"(.+?)(?:\(([^()]+)\)| — (.+))", name)
     sub = f"<small>{m[2] or m[3]}</small>" if m else ""
-    return f'<a href="{href}"><i>{no}</i><b>{m[1] if m else name}</b>{sub}</a>'
+    return f'<a href="{href}">{f"<i>{no}</i>" if no else ""}<b>{m[1] if m else name}</b>{sub}</a>'
 
 
-def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = False) -> str:
+def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
     """이 노트들이 쓰는 문법(제목·중첩 목록·표·인용·코드·문단)만 바꾼다.
 
-    anchor 는 제목(##)에서 번호를 잡는 정규식이고, 그 제목에 id=prefix+번호 를 단다."""
+    anchor 는 제목(##)에서 번호를 잡는 정규식이고, 그 제목에 id=prefix+번호 를 단다(없으면 차례대로 h1, h2 …).
+    제목이 셋 이상이면 맨 앞에 목차를 붙인다."""
     text = re.sub(r"\A---\n.*?\n---\n|<!--.*?-->|^\|\s*$", "", text, flags=re.S | re.M)
     body: list[str] = []
     links: list[str] = []
@@ -526,7 +605,7 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
     for i, line in enumerate(lines):
         if code is not None:
             if line.startswith("```"):
-                body.append(f"<pre>{html.escape(chr(10).join(code))}</pre>")
+                body.append(f'<pre data-region="옆으로 밀어 보는 글">{html.escape(chr(10).join(code))}</pre>')
                 code = None
             else:
                 code.append(line)
@@ -540,7 +619,8 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             need(len(t) == 1, f"표 형식 ({tbl[0][:40]})")
             css, width = columns(t[0]["head"], t[0]["rows"])
             rows = "".join("<tr>" + "".join(f"<td{k}>{inline(c) if k else DATE.sub(KEEP, inline(c))}</td>" for c, k in zip(r, css)) + "</tr>" for r in t[0]["rows"])
-            body.append(f'<div class="t"><table style="min-width:{width}px"><thead><tr>' + "".join(f"<th{k}>{inline(c)}</th>" for c, k in zip(t[0]["head"], css))
+            name = html.escape("·".join(plain(c) for c in t[0]["head"][:3] if plain(c)))
+            body.append(f'<div class="t" data-region="표 {sum(x.startswith('<div class="t"') for x in body) + 1} : {name}"><table style="min-width:{width}px"><thead><tr>' + "".join(f"<th{k}>{inline(c)}</th>" for c, k in zip(t[0]["head"], css))
                         + f"</tr></thead><tbody>{rows}</tbody></table></div>")
             tbl = []
         li = re.match(r"( *)([-*]|\d+[.)]) (.+)", line)
@@ -586,12 +666,12 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             if lv == 1 and not title:
                 title = plain(h[2])
             n = re.match(anchor, h[2]) if anchor and lv == 2 else None
-            if n:
-                attr = f' id="{prefix}{n[1]}"'
-                if nav:
-                    links.append(nav_card(f"#{prefix}{n[1]}", label))
+            if n or lv == 2 and not anchor:
+                at = f"{prefix}{n[1]}" if n else f"h{len(links) + 1}"
+                attr = f' id="{at}"'
+                links.append(nav_card(f"#{at}", label))
             body.append(f"<h{lv}{attr}>{label}</h{lv}>")
-            if lv == 1 and nav:
+            if lv == 1 and "<!--nav-->" not in body:
                 body.append("<!--nav-->")
         elif line.startswith("```"):
             leave()
@@ -607,9 +687,234 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "", nav: bool = 
             body.append(f"<p>{inline(line.strip())}</p>")
     leave()
     need(title and code is None, "문서 제목 또는 코드 묶음")
-    page = "".join(body).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f"<nav>{''.join(links)}</nav>")
+    page = "".join(body).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f'<nav id="toc" aria-label="목차">{"".join(links)}</nav>' if len(links) > 2 else "")
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f"<title>{html.escape(title)}</title><style>{DOC_CSS}</style></head><body>{page}</body></html>")
+            f"<title>{html.escape(title)}</title><style>{DOC_CSS}</style></head><body><main>{page}</main></body></html>")
+
+
+ARTICLE = re.compile(r'<li class="w">(제(\d+조(?:의\d+)?))\(((?:[^()]|\([^()]*\))+)\)')
+
+
+def mark_articles(page: str, doc: str) -> tuple[str, list[dict]]:
+    """법령 정리의 조문마다 위치(id=a24조)를 달고, 찾기에 쓸 목록을 만든다."""
+    found = [{"doc": doc, "no": m[1], "title": html.unescape(re.sub(r"<[^>]+>", "", m[3])), "at": f"a{m[2]}"} for m in ARTICLE.finditer(page)]
+    need(len(found) > 40 and len({a["at"] for a in found}) == len(found), f"{doc} 조문 목록")
+    return ARTICLE.sub(lambda m: m[0].replace("<li ", f'<li id="a{m[2]}" ', 1), page), found
+
+
+# 같은 것을 두 가지로 부르지 않게 화면 사본에서만 맞춘다
+WEAK = ("취약 2과목", "약한 2과목")
+
+
+def article_nav(page: str, found: list[dict]) -> str:
+    """조문 목차. 장이 있는 법령은 장 목차 아래에, 없으면 이것이 목차다. 길어서 접어 둔다."""
+    cards = "".join(f'<a href="#{a["at"]}"><i>{a["no"]}</i><b>{html.escape(a["title"])}</b></a>' for a in found)
+    chapters = 'id="toc"' in page
+    box = f'<details id="{"articles" if chapters else "toc"}"><summary>조문 {len(found)}개 목차</summary><nav aria-label="조문 목차">{cards}</nav></details>'
+    page, n = re.subn(r'(<nav id="toc".*?</nav>)' if chapters else r"(</h1>)", lambda m: m[1] + box, page, count=1, flags=re.S)
+    need(n == 1, "조문 목차")
+    return page
+
+
+# 근거의 줄 번호 표시([법 L12~L14, 령 L30]) → 조문. 줄 번호는 노트 사이의 약속이라 화면에서는 뜻이 없다
+LAWS = {"법": ("act", "법", "01_환경영향평가법.md"), "령": ("decree", "영", "02_환경영향평가법_시행령.md"), "규": ("rule", "규칙", "03_환경영향평가법_시행규칙.md"),
+        "별": ("decreetable", "영", "04_환경영향평가법_시행령_별표.md"), "규별": ("ruletable", "규칙", "06_환경영향평가법_시행규칙_별표.md")}
+CITE = re.compile(r'<span class="src">\[([^\]<]+)\]</span>')
+
+
+def where_line(text: str) -> list[tuple[str, str] | None]:
+    """줄마다 (읽는 이름, 문서 안 위치). 조문 아래 줄은 그 조문, 항으로 시작하면 항까지."""
+    out: list[tuple[str, str] | None] = [None]
+    now, para = None, ""
+    for line in text.split("\n"):
+        if t := re.match(r"## \[(별표 ([\d의]+))\]", line):
+            now, para = (t[1], f"t{t[2]}"), ""
+        elif line.startswith("## "):
+            now = None
+        elif a := re.match(r"- 제(\d+조(?:의\d+)?)(\()?", line):
+            now, para = a[2] and (f"제{a[1]}", f"a{a[1]}"), ""      # 괄호 제목이 없는 것은 삭제된 조문
+        elif p := re.match(r"  - ([①-⑳])", line):
+            para = f"제{ord(p[1]) - ord('①') + 1}항"
+        elif re.match(r"  - ", line):
+            para = ""
+        out.append(now and (now[0] + (para if now[1][0] == "a" else ""), now[1]))
+    return out
+
+
+def cite_articles(page: str, lines: dict[str, list]) -> str:
+    def one(m: re.Match) -> str:
+        kind, seen = "", {}
+        for part in m[1].split(","):
+            x = re.fullmatch(r"\s*(?:(법|령|규별|규|별) )?L(\d+)(?:~L?(\d+))?\s*", part)
+            need(x and (x[1] or kind), f"근거 표시 {m[0]}")
+            kind = x[1] or kind
+            doc, name, _ = LAWS[kind]
+            hits = [h for h in lines[kind][int(x[2]):int(x[3] or x[2]) + 1] if h]
+            need(hits, f"조문을 찾지 못한 근거 {m[0]}")
+            if len({at for _, at in hits}) > 3:      # 여러 조문에 걸친 근거는 처음과 끝만
+                seen[(doc, name, hits[0][1])] = [re.sub(r"제\d+항$", "", hits[0][0]) + "~" + re.sub(r"제\d+항$", "", hits[-1][0])]
+                continue
+            for label, at in hits:
+                seen.setdefault((doc, name, at), []).append(label)
+        refs = []
+        for (doc, name, at), labels in seen.items():
+            # 한 조문의 여러 항에 걸치면 조문까지만 적는다
+            label = labels[0] if len(set(labels)) == 1 else re.sub(r"제\d+항$", "", labels[0])
+            refs.append(link(f"open=doc/{doc}", f"{name} {label}", at))
+        return '<span class="src">' + " ".join(refs) + "</span>"
+    page = CITE.sub(one, page)
+    page = re.sub(r'(?<=</a>)</span>\s*<span class="src">', " ", page)                       # 잇달아 나온 근거는 한 묶음으로
+    page = re.sub(r'\s*(<span class="src">(?:(?!</span>).)*</span>)([.)])', r"\2 \1", page)   # 마침표·닫는 괄호는 근거 앞 글에 붙인다
+    return re.sub(r'(<span class="src">(?:(?!</span>).)*</span>),', r'\1<span class="comma">,</span>', page)   # 폰은 근거가 한 줄을 차지해 쉼표를 숨긴다
+
+
+# 실행지의 문제 번호와 표시를 탭(EiaToday·useEiaDay)과 같은 말로
+SUBJECT = {"정": "정책 ", "국": "국토 ", "실": "실무 ", "제": "제도 ", "__": "__ "}
+
+
+def same_words(page: str) -> str:
+    page = re.sub(r"(정|국|실|제|__)-([단논])(?![가-힣])", lambda m: SUBJECT[m[1]] + {"단": "단답", "논": "논술"}[m[2]], page)
+    return re.sub(r"「모의」|(?<=>)모의(?= · )|(?<=점 · )모의", "자체 제작 문제", page)
+
+
+# 옅어서 글자로 읽기 어려운 원본 색(흰 바탕과 옅은 녹색 바탕에서 4.5:1 미만) → 글자일 때 쓸 색
+TEXT = {"#5f8f74": "label", "#aaa": "muted", "#bbb": "muted", "#ccc": "muted", "#9a9a9a": "muted"}
+
+# 폰: 가로로 늘어놓은 도식을 세로로 쌓아 옆으로 밀지 않고 읽게 한다. 화살표는 아래를 향한다
+PHONE_CSS = """
+html{--min:.8125rem;--pt:.115rem}body{margin:0 auto;padding:14px 12px;word-break:keep-all;overflow-wrap:anywhere}main{--z:1}section .body{padding:8px 10px 10px}
+h2{flex-wrap:wrap;gap:2px 8px}
+.ln,.mf,.rc,.tl,.br,.zn,.tr{min-width:0}
+:is(.ln,.mf,.rc,.tr,.cg,.gc,.hx,.pi,.zn,.ly,.nm,.sz,.fm) :is(b,small,span){white-space:normal}
+:is(.ln-row,.ln-flow,.mf-row,.rc,.rc-g,.cg-gate,.cg-tiers,.cg-cards,.tr,.pi,.gc-ex,.pn,.rt,.rt-band,.ly-r,.fm-r,.zn-in,.sz-body,.eq-r,.nm,.hx,.rc-nt){flex-direction:column;align-items:stretch}
+:is(.ln-h,.ln-box,.ln-box.req,.mf-box,.mf-box.w,.rc-in,.rc-gh,.rc-it,.rc-out,.cg-st,.cg-q,.cg-yn,.cg-t,.cg-ch,.cg-cl,.tr-top,.tr-kids,.pi-p,.pi-f,.gc-ban,.gc-e,.gc-e.w,.pn-c,.rt-lab,.rt-s,.rt-g,.ly-h,.ly-c,.ly-g,.fm-h,.fm-it,.zn-c,.zn-e,.sz-area,.sz-road,.eq-l,.eq-f,.eq-n,.nm-c,.hx-n,.rc-nt div){flex:none!important;min-height:0}
+:is(.ln-h,.rc-gh,.tr-top,.cg-ch,.rt-lab,.ly-h,.fm-h){border-radius:4px 4px 0 0;padding:5px 9px;align-items:flex-start;text-align:left}
+:is(.ln-box,.mf-box,.rc-o,.cg-t,.rt-s){text-align:left;align-items:flex-start;padding:6px 9px}.cg-t span{align-self:flex-start}
+.ln-row{margin-bottom:12px}.ln-flow{padding:6px 0 0}.ln-box.req b{text-align:left}.rc{gap:0}.rc-g{display:flex}.cg-q,.cg-st{align-self:flex-start}
+:is(.ln-arr,.rc-arr,.pi-arr,.nm-arr){flex:none;flex-direction:row;justify-content:center;gap:10px;min-height:22px;padding:3px 0}.ln-arr span{margin:0}
+:is(.ln-arr,.rc-arr,.pi-arr,.nm-arr) i,i.cg-r{transform:rotate(90deg)}i.cg-r{align-self:center;margin:3px 0}
+.ln-band,.tl-band{display:block;padding:0}
+.tr-stem{display:none}.tr-kids{margin-top:6px}.tr-k{flex-wrap:wrap}.tr-k small.g{margin-left:0}
+.rt-band{margin:6px 0 0}.rt-tk{flex:none;flex-direction:row;height:22px}.rt-tk i{height:2px;width:auto}.rt-tk b{padding:0 6px}.rt-g{align-self:flex-start;padding:4px 0 0}
+.sz-road{border-left:0;border-top:1px dashed var(--edge);padding:8px 0 0}.ly-g{padding:0 9px 5px}.fm-it{padding:5px 0 3px}.eq-l{text-align:left}
+.tl{display:block;border-left:3px solid var(--edge);margin-left:6px;padding-left:18px}
+.tl-seg,.tl-pt{align-items:flex-start;text-align:left;padding:5px 0;position:relative}.tl-seg .bar{display:none}.tl-pt i{position:absolute;left:-27px;top:8px;margin:0}.tl-pt b{white-space:normal}
+.hx-line{display:none}.hx{border-left:3px solid var(--edge);margin-left:6px;padding-left:18px}.hx-n{align-items:flex-start;text-align:left;padding:5px 0}.hx-n>i{position:absolute;left:-26px;top:9px;margin:0}
+.br-lg,.br-note{padding-left:0;flex-wrap:wrap;white-space:normal}.br-row,.gt-row{flex-wrap:wrap}.br-n,.gt-n{flex:0 0 100%;text-align:left;padding:4px 0 1px}.br-g{flex:0 0 22%;white-space:normal}.br-a.nar{position:relative;margin-right:calc(var(--c)*.62em + 10px)}.br-a.nar span{position:absolute;left:100%;padding:0 0 0 6px;color:var(--brand)}:is(.br-ax .br-n,.gt-ax .gt-n){display:none}
+.gt-tr{margin-right:5.5em}.gt-ax .gt-tr{height:46px}.gt-ax span.c{white-space:nowrap}.br-ax .br-tr{height:1.7em}.br-ax .br-tr span[style^="left:0"]{transform:none}.gt-ax em[style^="left:0"]{transform:none}.gt-tr:has(>.gt-fl){height:auto;padding-top:20px}:is(.gt-fl,.gt-pt,.gt-pl){position:static;display:block;width:auto!important;height:auto;border:0;background:none;text-align:left;white-space:normal;font-size:max(calc(7.8*var(--pt,1pt)),var(--min,0px));line-height:1.5;font-weight:700;color:var(--eia)}:is(.gt-pt,.gt-pl){display:inline}.gt-pl br{display:none}
+@media(max-width:360px){.gt-ax em.y:nth-of-type(3){display:none}}.sc-tr{flex-direction:column}.sc-s{flex:none!important;text-align:left}.sc-ax{height:auto}.sc-ax span{display:none}.sc-ax em{position:static;transform:none;white-space:normal}.sc{margin-bottom:8px}
+.nb-g{grid-template-columns:repeat(2,minmax(0,1fr))!important}.nm-v{align-items:flex-start;text-align:left;padding:4px 9px}.nm-h{text-align:left;padding:3px 9px}
+.aq-n{flex-basis:29%;padding:2px 6px 2px 0}.aq-u,.st-c span{white-space:normal}.aq-u{min-width:0;word-break:keep-all}.aq-c{min-width:0}.st-v{flex:0 0 auto;min-width:4.4em;max-width:38%;overflow-wrap:anywhere}.sub{overflow-wrap:anywhere}.st-tr{flex-basis:14%}.st-c span{overflow-wrap:anywhere}.eq-t :is(b,small){white-space:normal;overflow-wrap:anywhere}:is(.ln-band,.tl-band) span{display:block;white-space:normal}:is(.ln-band,.tl-band):before,:is(.ln-band,.tl-band):after{display:none}.aq-c span{min-width:0;padding:1px 3px;white-space:nowrap}
+table.cmp,table.cmp tbody,table.cmp tr,table.cmp td{display:block}table.cmp thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+table.cmp tr{border:1px solid var(--line);margin-bottom:8px}table.cmp td,table.cmp td:first-child{width:auto!important;border:0;padding:5px 9px;white-space:normal}table.cmp td:first-child{background:var(--tint)}
+table.cmp td[data-h]{border-top:1px solid var(--line)}table.cmp td[data-h]:before{content:attr(data-h);display:block;font-weight:700;color:var(--label)}
+table.cmp td.s:before{color:var(--sea)}table.cmp td.h:before{color:var(--eia)}table.cmp td.m:before{color:var(--small)}
+.nb-i span{width:1.7em;height:1.7em}.aq-c{overflow-wrap:normal;word-break:keep-all}section{container-type:inline-size}
+.rc-nt span{display:inline-block}
+@container (max-width:20rem){.br-a.nar{margin-right:calc(var(--c)*.85em + 14px)}.br-ax{display:none}.br-g{flex-basis:100%;box-sizing:border-box;padding-left:0}.br-tr{flex:0 0 100%}.br-tr span{white-space:nowrap}.br-a{justify-content:flex-start;padding-left:4px;box-sizing:border-box}.br-a.nar{padding-left:0}.aq-r{flex-wrap:wrap}.aq-n,.aq-hd .aq-n{flex:0 0 100%;box-sizing:border-box;text-align:left;padding:4px 6px 2px}}
+@container (max-width:14rem){.aq-c{padding:3px 1px}.aq-c span{padding:1px 0;letter-spacing:-.06em}.mf-lg{flex-direction:column;align-items:flex-start;gap:4px}.mf-lg-n{margin-left:0}.rc-it>.rc-c{flex:0 0 100%;box-sizing:border-box}.st-r{flex-wrap:wrap}.st-c{flex:0 0 100%;padding-left:0}.br-a,.br-x{height:1.6rem}.br-n,.gt-n{overflow-wrap:anywhere}.aq-hd .aq-c{font-size:.7rem}.gt-ax,.sc-ax{display:none}.gt-tr{height:auto;padding-top:20px}:is(.gt-l,.gt-pl){position:static;display:block;white-space:normal}.nb-g{grid-template-columns:minmax(0,1fr)!important}.aq-u{flex:0 0 100%;justify-content:flex-start;padding:0 6px 4px}.br-n b,.gt-n b{white-space:normal;overflow-wrap:anywhere}.br-tr{height:auto;flex-wrap:wrap}.br-tr em{margin-left:0;flex:0 0 100%}}
+"""
+
+
+def readable_page(page: str, scale: float, phone: str = "") -> str:
+    """인쇄용 원본을 화면에서 읽는 사본으로: 색은 이름표로 바꾸고, 화면에서만 글자를 키운다(인쇄 크기는 그대로)."""
+    def paint(css: str) -> str:
+        css = re.sub(r"(?<![-\w])color:(" + "|".join(TEXT) + r")\b", lambda m: f"color:var(--{TEXT[m[1]]})", css)
+        css = re.sub(r"background:#5f8f74(?=[;}])", "background:var(--label)", css)                    # 흰 글자가 놓이는 진한 녹색
+        css = re.sub(r"(background:#9fc0ad;(?:[^{}]*;)?)color:#fff\b", r"\1color:var(--brand)", css)    # 옅은 녹색 위에는 짙은 글자
+        left = set(re.findall(r"#[0-9a-f]{3,6}\b", css)) - set(COLOR)
+        if left:
+            print(f"참고: 색 이름표에 없는 색 {sorted(left)}")
+        css = re.sub(r"#[0-9a-f]{3,6}\b", lambda m: COLOR.get(m[0], m[0]), css)
+        css = re.sub(r"font-size:([\d.]+)pt", r"font-size:max(calc(\1*var(--pt,1pt)),var(--min,0px))", css)   # 화면에서는 12px 이상, 브라우저 글자 크기를 따른다
+        return re.sub(r"font-size:([\d.]+(?:em|px))", r"font-size:max(\1,var(--min,0px))", css)
+    page = re.sub(r"(<style>)(.*?)(?=</style>)", lambda m: m[1] + paint(m[2]), page, flags=re.S)
+    page = re.sub(r'(style=")([^"]*)', lambda m: m[1] + paint(m[2]), page)
+    # 머리말의 문항 번호 나열(23·25·31…)은 가운뎃점 뒤에서만 줄을 바꾼다
+    page = re.sub(r"(?<=\d의\d)·(?=\d)", "·<wbr>", page)
+    page = re.sub(r"(<p class=\"?sub\"?>)(.*?)(?=</p>)", lambda m: m[1] + re.sub(r"(?<=\d)·(?=\d)", "·<wbr>", m[2]), page, flags=re.S)
+    # 폰에서 수치가 막대보다 길어지는 짧은 막대 → 수치를 막대 오른쪽에 둔다
+    page = re.sub(r'class=br-a style="width:([\d.]+)%"><span>([^<]*)', lambda m: f'class="br-a nar" style="width:{m[1]}%;--c:{len(m[2])}"><span>{m[2]}' if float(m[1]) < 38 else m[0], page)
+    page = re.sub(r"</div>(<span class=gt-pl[^>]*>[^<]*)<br>", r" </div>\1 <br>", page)   # 폰에서 한 줄로 이을 때 띄어쓰기
+    return page.replace("</head>", "<style>%s@media screen{:is(.ln-arr,.rc-arr,.nm-arr,.pi-arr) i,i.cg-r,.br-a,.br-x,.sz-b,.st-b,.st-ax i,.tl-pt i{forced-color-adjust:none}html{--pt:.08333rem;--min:%.4frem}:where(small){font-size:max(.83em,var(--min))}"
+                        ".gt-fl{letter-spacing:-.04em}html{background:var(--soft)}body{box-sizing:border-box;max-width:860px;margin:24px auto;padding:28px 34px;background:var(--page);box-shadow:0 1px 6px rgba(0,0,0,.12);font-family:Pretendard,-apple-system,BlinkMacSystemFont,system-ui,Roboto,sans-serif}"
+                        "main{--z:%s;zoom:var(--z);max-width:none;margin:0}h1{font-size:calc(1.5rem/var(--z));line-height:1.35}"
+                        ".br-x span{background:var(--page);padding:0 4px;border-radius:2px;line-height:1.15}}"
+                        "@media screen and (max-width:54em){body{margin:0 auto;padding:14px 12px}%s}</style></head>" % (ROOT, .753 / scale, scale, phone.replace("\n", "")), 1)
+
+
+def label_cells(m: re.Match) -> str:
+    """비교표의 칸마다 열 이름을 달아, 폰에서 표를 행 묶음으로 펼쳐도 어느 열인지 보이게 한다."""
+    heads = re.findall(r"<th(?: class=\"?(\w+)\"?)?>(.*?)</th>", m[0])
+    def row(r: re.Match) -> str:
+        n = iter(range(99))
+        def cell(c: re.Match) -> str:
+            i = next(n)
+            if not i:
+                return '<td role="rowheader"' + c[1]
+            kind, name = heads[i]
+            tag = f' data-h="{html.escape(plain(re.sub("<[^>]+>", "", name)))}"'
+            cls = f' class="{kind}"' if kind in ("s", "h", "m") and "class=" not in c[1] else ""
+            return f'<td role="cell"{tag}{cls}{c[1]}'
+        return '<tr role="row">' + re.sub(r"<td((?: [^>]*)?>)", cell, r[1])
+    head, body = m[0].split("</thead>")
+    head = head.replace("<table ", '<table role="table" ').replace("<thead>", '<thead role="rowgroup">').replace("<tr>", '<tr role="row">').replace("<th", '<th role="columnheader"').replace('<th role="columnheader"ead', "<thead")
+    return head + "</thead>" + re.sub(r"<tr>(.*?)(?=</tr>)", row, body, flags=re.S)
+
+
+# 요약서·실행지의 목차(인쇄본에는 넣지 않는다)
+TOC_CSS = ("<style>#toc{display:none}@media screen{#toc{zoom:calc(1/var(--z));display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 18px}"
+           "#toc a{display:block;box-sizing:border-box;min-height:44px;padding:11px 13px;border:1px solid var(--card-line);border-radius:8px;background:#fff;color:var(--ink);font-size:.875rem;line-height:1.5;text-decoration:none}"
+           "#toc i{display:block;font-style:normal;font-size:.75rem;font-weight:700;color:var(--label)}#toc b{display:block;color:#174332}#toc a:hover{background:#f4f8f5;border-color:#174332}"
+           "#toc a:focus-visible,[data-region]:focus-visible{outline:2px solid #174332;outline-offset:2px}}"
+           "@media screen and (max-width:640px){#toc{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:8px}#toc a{padding:11px}}</style></head>")
+
+
+def toc_card(at: str, no: str, name: str) -> str:
+    """목차의 박스 카드 하나(다른 문서의 nav_card 와 같은 모양)."""
+    return f'<a href="#{at}"><i>{no}</i> <b>{name}</b></a>'
+
+
+def summary_page(page: str) -> str:
+    """요약서 사본: 본문 영역과 옆으로 미는 상자를 키보드로 쓸 수 있게 한다. 상자 이름은 문항 번호로 구분한다."""
+    page, n = re.subn(r"<body>(.*)</body>", r"<body><main>\1</main></body>", page, flags=re.S)
+    page = page.replace(" <small>()</small>", "")   # 근거가 비어 있는 괄호는 보이지 않게
+    # 꼬리말의 날짜는 좁은 화면에서도 중간에서 나뉘지 않게
+    page = re.sub(r'<p class="?foot"?>.*?</p>', lambda m: re.sub(r"\d{4}[.-]\d+[.-]\d+\.?", r'<span style="display:inline-block">\g<0></span>', m[0]), page, flags=re.S)
+    page = re.sub(r"<table class=\"?cmp.*?</table>", label_cells, page, flags=re.S)
+    heads = re.findall(r'<h2 id="(q\d+)"[^>]*><span class="?h2t"?>(.+?)</span>', page)
+    toc = '<nav id="toc" aria-label="목차">' + "".join(toc_card(at, *name.split(" · ", 1)) for at, name in heads) + "</nav>"
+    need(len(heads) == 10, f"요약서 문항 {len(heads)}개")
+    page = page.replace("<section>", toc + "<section>", 1).replace("</head>", TOC_CSS, 1)
+    need('id="toc"' in page, "요약서 목차")
+    parts = re.split(r"(<div class=\"?body\"?>)", page)
+    for i in range(1, len(parts), 2):
+        no = re.findall(r'id="q(\d+)"', parts[i - 1])
+        name = f"제{no[-1]}문 내용" if no else f"내용 {i // 2 + 1}"
+        parts[i] = f'<div class="body" data-region="{name}">'
+    need(n == 1 and len(parts) > 1, "요약서의 본문 영역")
+    return readable_page("".join(parts), 1.16, PHONE_CSS)
+
+
+def sheet_page(page: str) -> str:
+    """실행지 사본: 문서 제목(h1)이 없으므로 화면 낭독기용으로 하나 두고, 그 아래 제목을 한 단계씩 올린다."""
+    title = re.search(r"<title>(.+?)</title>", page)
+    need(title and "<main>" in page and "<h1" not in page and "<h2" not in page, "실행지의 제목과 본문 영역")
+    page = re.sub(r"(?<=[</ .{},])h([34])(?=[ >{,.:])", lambda m: f"h{int(m[1]) - 1}", page)
+    page = re.sub(r"(?m)^h4(?=[ {])", "h3", page)
+    h1 = f'<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">{title[1]}</h1>'
+    page = same_words(page)
+    days = re.findall(r'<section class="sheet front"><div class=hd><b>(.+?)</b>\d{4}-(\d\d)-(\d\d)\((.)\)', page)
+    need(len(days) == 5, "실행지 앞면 5장")
+    n = iter(range(1, 6))
+    page = re.sub(r'<section class="sheet front">', lambda m: f'<section class="sheet front" id="d{next(n)}">', page)
+    toc = '<nav id="toc" aria-label="목차">' + "".join(toc_card(f"d{i}", f"{int(mm)}/{int(dd)}({w})", name.split(" · ", 1)[1]) for i, (name, mm, dd, w) in enumerate(days, 1)) + "</nav>"
+    k = iter(range(1, 99))
+    page = re.sub(r"<table\b.*?</table>", lambda m: f'<div class="t" data-region="표 {next(k)}">{m[0]}</div>', page, flags=re.S)
+    # 좁은 화면과 큰 글자에서는 표만 옆으로 밀린다. 인쇄 모양은 그대로
+    page = page.replace("</head>", "<style>@media screen{.t{overflow-x:auto}.sheet>*,.st>*,.d5b>*,.d5q>*{min-width:0}.sheet th,.sheet td{white-space:normal!important}.sheet{overflow-wrap:anywhere}"
+                        ".sheet th,.sheet td{overflow-wrap:break-word}.tb{flex-wrap:wrap}.tb div{min-width:max-content}.q h2{flex-wrap:wrap;column-gap:12px}.tg:focus-visible+.ui{outline:3px solid var(--brand)!important;outline-offset:2px}}</style></head>", 1).replace("</head>", TOC_CSS, 1)
+    return readable_page(page.replace("<main>", "<main>" + h1 + toc, 1), 1.05)
 
 
 def link(target: str, label: str, at: str = "", tip: str = "") -> str:
@@ -637,7 +942,8 @@ def link_refs(page: str, me: str, where: dict[str, dict[int, tuple[str, str, str
 
     def sub(m: re.Match) -> str:
         if m[1]:
-            return m[1] + re.sub(r"\d+", lambda n: one(m[1], n[0]), m[2])
+            refs = re.sub(r"\d+", lambda n: one(m[1], n[0]), m[2])
+            return m[1] + (f'<span class="rs">{refs}</span>' if refs.count("<a ") > 1 else refs)   # 나란한 번호는 겹치지 않게 벌린다
         name = re.sub(r"^(?:환평|\d+)_", "", m[0]).replace("_", " ")  # 파일 이름 대신 읽는 이름
         return name if NAMES[m[0]] == me else link(f"open=doc/{NAMES[m[0]]}", name)
 
@@ -654,15 +960,58 @@ def link_refs(page: str, me: str, where: dict[str, dict[int, tuple[str, str, str
     return "".join(out)
 
 
+LONG_TABLE = re.compile(r'<div class="t" data-region="([^"]+)">(<table[^>]*><thead>.*?</thead><tbody>)(.*?)</tbody></table></div>')
+
+
+def cut_table(m: re.Match) -> str:
+    """수백 줄짜리 표는 50줄 안팎으로 나누고 머리글을 되풀이한다."""
+    rows = re.findall(r"<tr>.*?</tr>", m[3])
+    need("".join(rows) == m[3], f"표의 줄 ({m[1]})")
+    size = math.ceil(len(rows) / max(1, round(len(rows) / 50)))
+    return "<!--part-->".join(f'<div class="t" data-region="{m[1]}{f", {i // size + 1}번째 묶음" if len(rows) > size else ""}">{m[2]}{"".join(rows[i:i + size])}</tbody></table></div>'
+                              for i in range(0, len(rows), size))
+
+
+def split_parts(page: str) -> str:
+    """h2 에서 다음 h2 까지를 한 묶음으로 감싼다."""
+    head, *rest = re.split(r"(?=<h2[ >])", page)
+    body, tail = rest[-1].split("</main>")
+    need(all(p.count("<div") == p.count("</div>") for p in [*rest[:-1], body]), "장마다 닫힌 상자")
+    cut = [x for p in [*rest[:-1], body] for x in LONG_TABLE.sub(cut_table, p).split("<!--part-->")]
+    size = lambda p: len(re.sub(r"<[^>]+>", "", p))  # 그리기 전 높이를 글자 수로 어림해 스크롤 막대가 튀지 않게
+    return head + "".join(f'<div class="part" style="--n:{size(p)}">{p}</div>' for p in cut) + "</main>" + tail
+
+
 CHAPTER = r"제(\d+(?=장(?!의))|\d+장의\d+)"
 TABLE = r"\[별표 ([\d의]+)\]"
+
+
+# 찾기에서 본문을 보지 않는 문서 — 대본(요약서와 같은 내용), 제목만 모은 목차, 기록, 쓰기 전에 보면 안 되는 답
+NO_FIND = re.compile(r"script|check|items$|start$|weeks$|ledger$|sheet$|diagkey$")
+
+
+def find_rows(name: str, page: str) -> list[dict]:
+    """문서 본문을 위치표(id)마다 한 토막으로 자른다. 찾기 화면이 토막의 글을 보이고 그 위치로 연다."""
+    body = re.sub(r"(?s)<(style|script|title|nav|h1)\b.*?</\1>", " ", page)
+    body = re.sub(r"(</\w+>)(?=<\w)", r"\1 ", body)  # 나란한 칸과 꼬리표가 한 낱말로 붙지 않게
+    text = lambda s: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</?(?:p|li|ul|ol|td|th|tr|table|div|section|h\d|br|dt|dd)\b[^>]*>", " ", s)))).strip()
+    cuts = [(m.start(), m[1]) for m in re.finditer(r'<(?:h2|section|li)\b[^>]*?\bid="([^"]+)"[^>]*>', body)]
+    out = []
+    for (a, at), (b, _) in zip([(0, ""), *cuts], [*cuts, (len(body), "")]):
+        part = body[a:b]
+        h = re.match(r"(?s)(?:<section[^>]*>\s*)?<h2[^>]*>(.*?)</h2>", part)
+        full = text(part[h.end():] if h else part)
+        law = re.match(r"제\d+조(?:의\d+)?\([^)]*\)", full)
+        head = text(re.sub(r"(?s)<span class=tags>.*?</span>(?=\s*$)", "", h[1])) if h else law[0] if law else ""
+        if full and (at or len(full) > 40):
+            out.append({"open": name, "at": at, "head": head, "text": full[len(head):].lstrip(" :") if law and not h else full})
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--vault", default=os.environ.get("EIA_VAULT"))
     ap.add_argument("--upload", action="store_true")
-    ap.add_argument("--audio", action="store_true", help="--upload 때 음원도 올린다")
     ap.add_argument("--env", type=Path)
     ap.add_argument("--out", default=os.environ.get("EIA_STUDY_DIR", "~/.asuradb-eia"))
     a = ap.parse_args()
@@ -684,7 +1033,7 @@ def main() -> None:
     exams_p = v.one("80-참고/*필기_출제지도.md")
     map_ps = [p for d in sorted((v.root / "10-개념").iterdir()) if d.is_dir() for p in d.iterdir() if nfc(p.name) == "00_과목지도.md"]
 
-    plan, weeks, sheet = parse_plan(v.read(plan_p)), parse_weeks(v.read(weeks_p)), parse_sheet(v.read(sheet_p))
+    plan, weeks, sheet = parse_plan(v.read(plan_p)), parse_weeks(v.read(weeks_p).replace(*WEAK)), parse_sheet(v.read(sheet_p))
     items, eps = parse_items(v.read(items_p))
     cards = {int(n): plain(t) for n, t in re.findall(r"^## 카드 (\d+)\. (.+)$", v.read(cards_p), re.M)}
     maps = sorted((parse_map(v.read(p)) for p in map_ps), key=lambda x: x["period"])
@@ -695,8 +1044,6 @@ def main() -> None:
     sums = out / "sum"
     shutil.rmtree(sums, ignore_errors=True)
     sums.mkdir()
-    sounds = out / "audio"
-    sounds.mkdir(exist_ok=True)
     episodes, scripts = [], {}
     for ep, name in sorted(eps.items()):
         tag = f"ep{ep:02d}"
@@ -706,20 +1053,18 @@ def main() -> None:
             page = re.sub(r"<h2(?=><span class=\"?h2t\"?>제(\d+)문)", r'<h2 id="q\1" style="scroll-margin-top:8px"', v.read(summary[0]))
             missing = [i["no"] for i in items.values() if i["ep"] == ep and f'id="q{i["no"]}"' not in page]
             need(not missing, f"{tag} 요약서에 없는 문항 {missing}")
-            (sums / f"{tag}.html").write_text(page, encoding="utf-8")
+            (sums / f"{tag}.html").write_text(summary_page(page), encoding="utf-8")
         # 이름순에서 'ep02-typecast.mp3' 가 '-날짜-r2' 뒤로 가므로 날짜판을 먼저 찾는다
         mp3 = v.glob(f"70-음원/{tag}-typecast-*.mp3") or v.glob(f"70-음원/{tag}-typecast.mp3")
         mine = [i for i in items.values() if i["ep"] == ep]
-        chapters = None
+        audio, at = None, {}
         if mp3:
-            src, dst = mp3[-1], sounds / f"{tag}.mp3"
-            if not dst.exists() or (dst.stat().st_size, int(dst.stat().st_mtime)) != (src.stat().st_size, int(src.stat().st_mtime)):
-                shutil.copy2(src, dst)
-            chapters = parse_chapters(v.read(src.with_name(src.stem + "-chapters.txt")), [i["no"] for i in mine])
+            audio = drive_url(mp3[-1])
+            at = parse_chapters(v.read(mp3[-1].with_name(mp3[-1].stem + "-chapters.txt")), [i["no"] for i in mine])
         script = v.glob(f"60-대본/{tag}.md")
         if script:
-            scripts[f"script{ep:02d}"] = to_html(script_text(v.read(script[0]), mine), r"(\d+)\.", "q", nav=True)
-        episodes.append({"ep": tag, "name": name, "summary": bool(summary), "script": bool(script), "chapters": chapters,
+            scripts[f"script{ep:02d}"] = to_html(script_text(v.read(script[0]), mine, at), r"(\d+)\.", "q")
+        episodes.append({"ep": tag, "name": name, "summary": bool(summary), "script": bool(script), "audio": audio,
                          "date": next((x["date"] for x in plan["audio"] if x["ep"] == tag), None), "items": [i["no"] for i in mine]})
 
     law_ps = {re.search(r"보강([A-Z]\d?)", nfc(p.name))[1]: p for p in v.glob("40-법령요약/*보강*.md")}
@@ -728,21 +1073,21 @@ def main() -> None:
     docs.mkdir()
     pages = {
         "start": to_html(v.read(start_p)), "answer": to_html(v.read(answer_p)), "plan": to_html(v.read(plan_p)),
-        "cards": to_html(v.read(cards_p), r"카드 (\d+)\.", "c", nav=True),
-        "extra": to_html(v.read(extra_p), r"(\d+)\.", "s", nav=True),
-        "items": to_html(v.read(items_p)), "exams": to_html(v.read(exams_p)), "sheet": v.read(print_p),
+        "cards": to_html(v.read(cards_p), r"카드 (\d+)\.", "c"),
+        "extra": to_html(v.read(extra_p), r"(\d+)\.", "s"),
+        "items": to_html(v.read(items_p)), "exams": to_html(v.read(exams_p)), "sheet": sheet_page(v.read(print_p)),
         **{f"law{k}": to_html(v.read(p)) for k, p in law_ps.items()},
         # 법령 정리: 장·별표로 가는 목차를 붙인다
-        "act": to_html(v.read(v.one("40-법령요약/01_환경영향평가법.md")), CHAPTER, "ch", nav=True),
-        "decree": to_html(v.read(v.one("40-법령요약/02_환경영향평가법_시행령.md")), CHAPTER, "ch", nav=True),
+        "act": to_html(v.read(v.one("40-법령요약/01_환경영향평가법.md")), CHAPTER, "ch"),
+        "decree": to_html(v.read(v.one("40-법령요약/02_환경영향평가법_시행령.md")), CHAPTER, "ch"),
         "rule": to_html(v.read(v.one("40-법령요약/03_환경영향평가법_시행규칙.md"))),
-        "decreetable": to_html(v.read(v.one("40-법령요약/04_환경영향평가법_시행령_별표.md")), TABLE, "t", nav=True),
-        "ruletable": to_html(v.read(v.one("40-법령요약/06_환경영향평가법_시행규칙_별표.md")), TABLE, "t", nav=True),
+        "decreetable": to_html(v.read(v.one("40-법령요약/04_환경영향평가법_시행령_별표.md")), TABLE, "t"),
+        "ruletable": to_html(v.read(v.one("40-법령요약/06_환경영향평가법_시행규칙_별표.md")), TABLE, "t"),
         "compare": to_html(v.read(v.one("10-개념/환경영향평가제도/3종_평가_한눈비교.md"))),
         "diag": to_html(v.read(v.one("30-답안틀/환평_2주차_4과목_진단_문제지.md"))),
         "diagkey": to_html(v.read(v.one("30-답안틀/환평_2주차_4과목_진단_채점표.md"))),
         "trend": to_html(v.read(v.one("80-참고/*기출_빈도분석_*.md"))),
-        "weeks": to_html(v.read(weeks_p)), "ledger": to_html(v.read(v.one("90-일지/환평_일일진도원장.md"))),
+        "weeks": to_html(v.read(weeks_p).replace(*WEAK)), "ledger": to_html(v.read(v.one("90-일지/환평_일일진도원장.md"))),
         **scripts,
     }
     # 일요일 주간점검 — 아직 없을 수 있다. 최근 것부터
@@ -756,7 +1101,8 @@ def main() -> None:
     pdfs = out / "pdf"
     pdfs.mkdir(exist_ok=True)
     shutil.copy2(v.one("00-Inbox/환평_읽기자료_PDF/Q6_3과목_보완모의_6문제.pdf"), pdfs / "mock.pdf")
-    laws = {k: re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1] for k in law_ps}
+    # 파일 번호와 작업 꼬리표("08 …", "— 보강 A 답안카드 (1차 학습본)", "(보강 C)")는 화면에서 뺀다
+    laws = {k: re.sub(r"^\d+ | — 보강.*$| \(보강[^)]*\)$", "", re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1]) for k in law_ps}
     extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
     where = {
         "100선 ": {n: (f"open=sum/ep{i['ep']:02d}", f"q{n}", i["title"]) for n, i in items.items()},
@@ -766,15 +1112,37 @@ def main() -> None:
     for name in pages.keys() - {"sheet"}:        # 실행지는 인쇄용 원본 그대로
         pages[name] = link_refs(pages[name], name, where)
     # 시작 기준의 날짜 → 그날의 '오늘' 화면, 100선 목차의 제목 → 그 문항
-    pages["start"] = re.sub(r"(<td[^>]*>)(\d{4}-\d\d-\d\d)(?=</td>)", lambda m: m[1] + link(f"d={m[2]}", m[2]), pages["start"])
+    pages["start"] = re.sub(r"(<td[^>]*>)(\d{4}-\d\d-\d\d)(?=</td>)", lambda m: m[1] + link(f"d={m[2]}", f"{int(m[2][5:7])}/{int(m[2][8:])}"), pages["start"])
+    pages["start"] = re.sub(r">[^<>]+<", lambda m: re.sub(r"보강5 §\s*", "보강 분야 ", read_dates(m[0])), pages["start"])
     pages["items"] = re.sub(r'(<li class="n"><span class="d">(\d+)\.</span><div>)<b>(.+?)</b>',
                             lambda m: m[1] + link(where["100선 "][int(m[2])][0], m[3], f"q{m[2]}"), pages["items"])
     need(pages["items"].count("open=sum/") >= 100, "100선 목차의 문항 링크")
     need(pages["start"].count('href="eia:d=') == len(start["days"]), "시작 기준의 날짜 링크")
+    lines = {k: where_line(v.read(v.one(f"40-법령요약/{f}"))) for k, (_, _, f) in LAWS.items()}
+    pages["cards"], n = re.subn(r"항목 끝 <span class=\"src\">\[법 L12\]</span> = 요약본 줄 번호\([^)]*\)", "항목 끝의 작은 글씨 = 근거 조문(누르면 법령 정리의 그 조문이 열림, 영 = 시행령, 규칙 = 시행규칙)", pages["cards"])
+    need(n == 1, "카드의 근거 표시 설명")
+    for name in pages.keys() - {"sheet"}:
+        pages[name] = cite_articles(pages[name], lines)
+        pages[name] = pages[name].replace("「모의」", "「자체 제작 문제」")
+    need(not any(re.search(r"\[(?:법|령|규|별|규별) L\d", p) for p in pages.values()), "줄 번호로 남은 근거")
+    articles: list[dict] = []
+    for name in ("act", "decree", "rule"):
+        pages[name], found = mark_articles(pages[name], name)
+        articles += found
+        pages[name] = article_nav(pages[name], found)
+    # 칸이나 항목에 혼자 선 링크는 폰에서 누를 자리를 넓힌다(글 속 링크는 줄 간격을 지킨다)
+    for name in pages.keys() - {"sheet"}:
+        pages[name] = re.sub(r'(<t[dh][^>]*>|<p>|<li[^>]*>(?:<span[^>]*>[^<]*</span><div>)?)<a class="r"([^>]*>[^<]*</a>)(?=</t[dh]>|</p>|</li>|</div></li>)',
+                             r'\1<a class="r solo"\2', pages[name])
+    # 긴 문서는 장마다 묶어, 화면 밖의 장은 다가갈 때 그리게 한다(DOC_CSS 의 .part)
     for name, page in pages.items():
-        (docs / f"{name}.html").write_text(page, encoding="utf-8")
+        long = name != "sheet" and len(re.findall(r"<[a-z]", page)) > 1500
+        (docs / f"{name}.html").write_text(split_parts(page) if long else page, encoding="utf-8")
     refs = [*start["prep"], *start["days"]]
     need(all(n in extra for m in maps for r in m["rows"] for n in r["extra"]), "지도의 보강 분야 번호")
+    for r in (r for m in maps for r in m["rows"]):
+        r["see"] = read_see(r["see"], extra)
+        r["topic"] = f"{r['scope']}(기출 수 미집계)" if r["topic"] == "집계 없음" else r["topic"].replace("(집계 없음)", "(기출 수 미집계)")
     need(all(k in laws for x in [refs, *(m["rows"] for m in maps)] for r in x for k in r["laws"]), "법령 요약 기호")
     need(all(c in cards and f'id="c{c}"' in pages["cards"] for c in range(1, 21)), "카드 위치")
     need(all(n in items for r in refs for n in r["items"]) and all(n in cards for r in refs for n in r["cards"])
@@ -794,18 +1162,26 @@ def main() -> None:
     data = {
         "builtAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "plan": plan, "weeks": weeks, "sheet": sheet, "reviews": reviews(sheet), "reviewSteps": REVIEW_STEPS,
+        "scoring": parse_scoring(v.read(answer_p)),
         "maps": maps, "items": list(items.values()), "cards": [{"no": n, "title": t} for n, t in cards.items()],
-        "episodes": episodes, "checks": checks, "start": start, "extra": [{"no": n, "title": t} for n, t in extra.items()], "laws": laws,
+        "episodes": episodes, "checks": checks, "start": start, "extra": [{"no": n, "title": t} for n, t in extra.items()], "laws": laws, "articles": articles,
     }
+    found_in = [r for n, p in pages.items() if not NO_FIND.match(n) for r in find_rows(f"doc/{n}", p)]
+    for e in episodes:
+        if e["summary"]:
+            found_in += find_rows(f"sum/{e['ep']}", (sums / f"{e['ep']}.html").read_text(encoding="utf-8"))
+    need(len(found_in) > 300 and any("스코핑" in r["text"] for r in found_in), "본문 찾기 자료")
+    (out / "find.json").write_text(json.dumps(found_in, ensure_ascii=False), encoding="utf-8")
+    (out / "find.json").chmod(0o600)
     target = out / "study.json"
     target.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     target.chmod(0o600)
     gaps = sum(bool(r["gap"]) for m in maps for r in m["rows"])
     print(f"완료 {target}\n단계 {len(plan['phases'])} · 주차 {len(weeks)} · 모의·점검 {len(plan['events'])} · 법령 {len(plan['laws'])} · "
           f"실행지 {len(sheet)}일 · 복습 {len(data['reviews'])} · 지도 {len(maps)}장 {sum(len(m['rows']) for m in maps)}행(보강 {gaps}) · "
-          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['chapters']) for e in episodes)}")
+          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 조문 {len(articles)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['audio']) for e in episodes)}")
     if a.upload:
-        upload(out, a.env, a.audio)
+        upload(out, a.env)
 
 
 if __name__ == "__main__":

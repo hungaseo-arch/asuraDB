@@ -186,6 +186,9 @@ useAwake(() => !!draft.timing);
 watch(() => over.value !== null, (hit) => { if (hit) ring(); });
 /** 이틀 모의에서 나머지 두 과목을 보는 날 */
 const otherDay = mockFixed && event!.days.find(d => d !== props.date);
+/** 머리의 제목 — 그날 과목. 금요일은 고르기 전까지 할 일을 적는다 */
+const headline = computed(() => (kind === 'mock' ? '교시 모의' : subjectMap.value?.subject ?? (subject.value || '과목 고르기')));
+const restMin = computed(() => steps.value.reduce((a, s) => a + (s.rest ?? 0), 0));
 /** 시작 기준은 하루를 시작할 때만 머리에 둔다. 쓰는 도중에는 그대로 두어 화면이 밀리지 않게 한다 */
 const starting = !!sheet && !doneCount.value;
 /** 자체 제작 문제의 표시 「모의」는 모의 보는 날과 헷갈려 풀어 쓴다 */
@@ -309,17 +312,27 @@ const todayUsed = computed(() => day.movable.value && !isEmptyDraft(readDraft(pr
       <div v-if="!saved" role="alert" class="rounded-t-xl border-b border-warning-border bg-warning-soft px-4 py-3 text-sm text-foreground sm:px-5">
         <p><b class="font-semibold">이 브라우저가 저장을 막고 있습니다.</b> 창을 닫거나 새로 고치면 적은 값이 사라집니다. 사생활 보호 창이면 일반 창에서 열고, 그대로 쓰려면 닫기 전에 기록 단계에서 문안을 복사하세요.</p>
       </div>
-      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3 max-sm:gap-y-0 max-sm:py-1 sm:px-5">
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3 max-sm:gap-y-0 max-sm:pb-1 max-sm:pt-2.5 sm:px-5">
+        <!-- 날짜는 바로 위의 띠에 있으므로 여기서는 무엇을 얼마나 하는지를 제목으로 쓴다 -->
         <div>
-          <!-- 폰에서는 바로 위의 날짜 띠가 제목을 대신한다 -->
-          <h2 id="eia-order" :class="[H2, kind === 'study' && 'max-sm:sr-only']">{{ kind === 'mock' ? '모의' : date === today ? '오늘' : shortDay(date) }} 순서</h2>
-          <p class="text-sm tabular-nums text-muted-foreground">{{ doneCount }}/{{ steps.length }} 끝냄<span :class="kind === 'study' && 'max-sm:hidden'"> · 모두 {{ totalMin }}분</span></p>
+          <h2 id="eia-order" class="text-base font-bold tabular-nums text-foreground sm:text-lg">{{ headline }} · {{ totalMin }}분</h2>
+          <p class="text-sm tabular-nums text-muted-foreground">{{ doneCount }}/{{ steps.length }} 끝냄<template v-if="restMin"> · 휴식 {{ restMin }}분 포함</template></p>
         </div>
         <div v-if="kind === 'study'" class="flex flex-wrap gap-2" role="group" aria-label="하루 분량">
           <button v-for="m in ([60, 240] as const)" :key="m" type="button" :aria-pressed="mode === m" :class="chip(mode === m)" @click="setMode(m)">{{ m }}분판</button>
         </div>
         <p v-if="kind === 'study' && modeNote" class="w-full text-xs text-muted-foreground max-sm:order-last">{{ modeNote }}</p>
         <p v-if="doneElsewhere" class="w-full text-xs text-muted-foreground max-sm:order-last" role="status">끝낸 단계 {{ doneElsewhere }}개는 {{ mode === 60 ? 240 : 60 }}분판에만 있어 세지 않았습니다. 지워지지 않았고, {{ mode === 60 ? 240 : 60 }}분판을 고르면 다시 보입니다.</p>
+        <!-- 하루 순서를 한 줄로. 넓은 화면에서는 칸 길이 = 배정 시간, 누르면 그 단계가 펼쳐진다 -->
+        <div :class="['my-2 grid w-full gap-1 sm:flex', 'grid-cols-3', kind === 'study' && mode === 60 && 'min-[22.5rem]:grid-cols-6']" role="group" aria-label="단계 바로 가기">
+          <button
+            v-for="(s, i) in steps" :key="s.key" type="button" :style="{ flex: `${s.min ?? 0} 1 0` }" :aria-current="date === today && current === s.key ? 'step' : undefined"
+            :class="['min-h-11 min-w-0 break-keep rounded-md border px-0.5 py-1 text-center text-xs transition-colors hover:border-primary sm:min-w-20 sm:px-1.5',
+                     isDone(s.key) ? 'border-transparent bg-secondary text-muted-foreground'
+                     : date === today && current === s.key ? 'border-primary bg-primary-soft font-bold text-primary' : 'border-transparent bg-primary-soft text-primary-soft-foreground']"
+            @click="focusStep(s.key)"
+          ><span class="block font-semibold">{{ s.name }}</span> <span class="block tabular-nums"><template v-if="isDone(s.key)"><Check class="inline size-3.5" aria-hidden="true" /><span class="sr-only">끝냄</span></template><template v-else>{{ s.min ? `${s.min}분` : i ? '마지막' : '먼저' }}</template></span></button>
+        </div>
         <!-- 바로 가기는 어느 너비에서나 이 줄에 같은 모양으로 둔다. 음원은 넓은 화면에서 옆의 정보 상자에 있다 -->
         <div v-if="kind === 'study'" class="flex flex-wrap items-center gap-x-4 text-sm sm:w-full sm:gap-x-5">
           <EiaLink v-if="starting" :href="docHref('start')">시작 기준</EiaLink>
@@ -374,16 +387,16 @@ const todayUsed = computed(() => day.movable.value && !isEmptyDraft(readDraft(pr
 
           <!-- 예열 -->
           <template v-if="s.key === 'warm'">
-            <div v-for="q in questions" :key="q.code"><h4 class="font-semibold">{{ codeName(q.code) }}</h4><p class="mt-0.5 max-w-[65ch] leading-relaxed">{{ q.text }}</p></div>
+            <div v-for="q in questions" :key="q.code"><h4 class="font-semibold text-info">{{ codeName(q.code) }}</h4><p class="mt-0.5 leading-relaxed">{{ q.text }}</p></div>
             <p v-if="!isFriday && subjectMap" class="text-muted-foreground">{{ subject }}의 중심 주제 : {{ subjectMap.center }} <span class="text-xs">({{ OWN }})</span></p>
           </template>
 
           <!-- 말하기 · 백지 복기 -->
           <template v-else-if="s.key === 'talk' || s.key === 'blank'">
             <template v-if="sheet && s.key === 'talk'">
-              <p class="max-w-[65ch]">{{ readable(sheet.talk) }}</p>
+              <p>{{ readable(sheet.talk) }}</p>
               <div v-if="sheet.quote">
-                <p class="max-w-[65ch] rounded-lg bg-secondary px-3 py-2 leading-relaxed text-secondary-foreground">{{ showQuote ? flow(sheet.quote) : '가려 둠. 말한 뒤 다시 열어 확인하기' }}</p>
+                <p class="rounded-lg bg-secondary px-3 py-2 leading-relaxed text-secondary-foreground">{{ showQuote ? flow(sheet.quote) : '가려 둠. 말한 뒤 다시 열어 확인하기' }}</p>
                 <button type="button" :class="SMALL_BTN" class="mt-2" :aria-expanded="showQuote" @click="showQuote = !showQuote">{{ showQuote ? '가리고 말하기' : '흐름 다시 보기' }}</button>
               </div>
             </template>
@@ -406,8 +419,8 @@ const todayUsed = computed(() => day.movable.value && !isEmptyDraft(readDraft(pr
           <template v-else-if="s.key === 'write'">
             <p v-if="needPick">첫 단계에서 과목을 고르면 문제가 나옵니다.</p>
             <article v-for="q in questions" :key="q.code">
-              <h4 class="flex flex-wrap items-center gap-x-3 font-semibold">{{ codeName(q.code) }} <span class="font-normal tabular-nums text-muted-foreground">{{ q.min }}분 · {{ q.points }}점</span> <Badge variant="outline">{{ tagName(q.tag) }}</Badge></h4>
-              <p class="mt-1 max-w-[65ch] text-base leading-relaxed">{{ q.text }}</p>
+              <h4 class="flex flex-wrap items-center gap-x-3 font-semibold text-info">{{ codeName(q.code) }} <span class="font-normal tabular-nums text-muted-foreground">{{ q.min }}분 · {{ q.points }}점</span> <Badge variant="outline" class="font-normal text-muted-foreground">{{ tagName(q.tag) }}</Badge></h4>
+              <p class="mt-1 text-base leading-relaxed">{{ q.text }}</p>
             </article>
             <div v-if="!sheet && !needPick" id="eia-chosen" class="space-y-4">
               <div v-if="refItems.length">
@@ -460,7 +473,7 @@ const todayUsed = computed(() => day.movable.value && !isEmptyDraft(readDraft(pr
           <template v-else-if="s.key === 'review'">
             <EiaAnswers v-if="recallList.length" :list="recallList" @date="d => $emit('date', d)" />
             <template v-else>
-              <p class="max-w-[65ch]">이날 복습일이 된 문제가 없습니다.<template v-if="nextReview"> 다음은 {{ shortDay(nextReview.due) }} {{ short(nextReview.subject) }}입니다.</template> 대신 아래 중심 주제와 지난 막힌 곳을 자료 없이 말해 봅니다.</p>
+              <p>이날 복습일이 된 문제가 없습니다.<template v-if="nextReview"> 다음은 {{ shortDay(nextReview.due) }} {{ short(nextReview.subject) }}입니다.</template> 대신 아래 중심 주제와 지난 막힌 곳을 자료 없이 말해 봅니다.</p>
               <EiaAnswers v-if="topicList.length" :list="topicList" />
             </template>
             <EiaPast :list="stuckList" />

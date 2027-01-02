@@ -8,7 +8,7 @@ defineProps<{ list: { date: string; subject: string; text: string }[] }>();
 <template>
   <div>
     <h4 class="font-semibold">지난 막힌 곳</h4>
-    <ul v-if="list.length" class="mt-1 max-w-[65ch] divide-y divide-border">
+    <ul v-if="list.length" class="mt-1 divide-y divide-border">
       <li v-for="x in list" :key="x.date" class="flex flex-wrap gap-x-3 py-1.5">
         <span class="tabular-nums text-muted-foreground">{{ shortDay(x.date) }} {{ x.subject }}</span><span class="min-w-0 wrap-anywhere">{{ x.text }}</span>
       </li>

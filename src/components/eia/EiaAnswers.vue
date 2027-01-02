@@ -16,11 +16,11 @@ const open = ref(false);
     <ul class="divide-y divide-border">
       <li v-for="a in list" :key="a.key" class="py-2.5 first:pt-0">
         <p class="flex flex-wrap items-baseline gap-x-3">
-          <b class="font-semibold">{{ a.title }}</b>
+          <b class="font-semibold text-info">{{ a.title }}</b>
           <span v-if="a.note" class="text-xs text-muted-foreground">{{ a.note }}</span>
         </p>
-        <p v-if="a.text" class="mt-0.5 max-w-[65ch] leading-relaxed">{{ a.text }}</p>
-        <div v-if="open" class="mt-2 max-w-[65ch] rounded-lg bg-secondary px-3 py-2 leading-relaxed text-secondary-foreground">
+        <p v-if="a.text" class="mt-0.5 leading-relaxed">{{ a.text }}</p>
+        <div v-if="open" class="mt-2 rounded-lg bg-secondary px-3 py-2 leading-relaxed text-secondary-foreground">
           <p><span class="text-muted-foreground">첫 문장</span> {{ a.first }}<span v-if="a.own" class="text-muted-foreground"> (공부용으로 정한 문장)</span></p>
           <p v-if="a.heads"><span class="text-muted-foreground">대제목</span> {{ a.heads }}</p>
           <p v-if="a.basis"><span class="text-muted-foreground">근거</span> {{ a.basis }}</p>

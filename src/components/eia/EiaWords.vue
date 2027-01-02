@@ -21,7 +21,7 @@ onUnmounted(() => watcher.disconnect());
 
 <template>
   <div ref="root" data-words class="empty:hidden">
-    <details v-if="list.length" class="group max-w-[65ch]">
+    <details v-if="list.length" class="group">
       <summary class="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
         낱말 뜻 {{ list.length }}개<ChevronDown class="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>

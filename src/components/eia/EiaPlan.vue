@@ -10,7 +10,7 @@ import EiaScroll from '@/components/eia/EiaScroll.vue';
 import EiaRefs from '@/components/eia/EiaRefs.vue';
 import { CARD, H2, LINK, SMALL_BTN, TH } from '@/components/eia/ui';
 import { refsText } from '@/components/eia/refs';
-import { daysBetween, docHref, shortDay, type EiaStudy } from '@/lib/eiaStudy';
+import { addDays, daysBetween, docHref, shortDay, weekdayIndex, type EiaStudy } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy; today: string }>();
 defineEmits<{ date: [string] }>();
@@ -18,7 +18,6 @@ const plan = computed(() => props.data.plan);
 
 type When = 'past' | 'now' | 'next';
 const when = (from: string, to: string): When => (to < props.today ? 'past' : from <= props.today ? 'now' : 'next');
-const openPhase = props.data.plan.phases.find(p => p.to >= props.today)?.no;
 const nextEvent = computed(() => plan.value.events.find(e => e.days[e.days.length - 1] >= props.today));
 
 /** 막대를 누르면 아래 그 단계를 펴고 초점을 옮긴다 */
@@ -34,10 +33,12 @@ const nextDay = props.data.start.days.find(d => d.date >= props.today);
 const opened = ref(nextDay?.date ?? '');
 
 // 접힌 카드에 보일 한 줄
-const nextLaw = computed(() => plan.value.laws.find(l => l.date >= props.today));
+// 주 단위로 정한 확인일은 그 주 월~금으로 보인다
+const lawEnd = (l: EiaStudy['plan']['laws'][number]) => (l.week ? addDays(l.date, 4 - weekdayIndex(l.date)) : l.date);
+const nextLaw = computed(() => plan.value.laws.find(l => lawEnd(l) >= props.today));
 const thisWeek = computed(() => props.data.weeks.find(w => when(w.from, w.to) === 'now'));
 const eventDays = (e: EiaStudy['plan']['events'][number]) => e.days.map(shortDay).join(', ');
-const lawDay = (l: EiaStudy['plan']['laws'][number]) => shortDay(l.date) + (l.week ? ' 주' : '');
+const lawDay = (l: EiaStudy['plan']['laws'][number]) => (l.week ? `${shortDay(addDays(l.date, -weekdayIndex(l.date)))} ~ ` : '') + shortDay(lawEnd(l));
 const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 0 ? `D-${n}` : n === 0 ? 'D-day' : ''; };
 </script>
 
@@ -57,11 +58,11 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
                      : when(p.from, p.to) === 'past' ? 'border-transparent bg-secondary text-muted-foreground' : 'border-transparent bg-primary-soft text-primary-soft-foreground')"
         ><span class="block">{{ p.no }}단계</span> <span class="block tabular-nums">{{ p.hours }}시간</span></button>
       </div>
-      <!-- 지금 단계만 펼쳐 둔다 -->
+      <!-- 처음에는 0단계만 펼쳐 둔다(사용자 지정) -->
       <ol class="mt-3 divide-y divide-border">
         <li v-for="p in plan.phases" :key="p.no">
-          <details :id="`eia-phase-${p.no}`" :open="p.no === openPhase" class="group/phase text-sm">
-            <summary class="flex cursor-pointer list-none items-center gap-3 rounded-lg py-3 transition-colors hover:bg-secondary [&::-webkit-details-marker]:hidden">
+          <details :id="`eia-phase-${p.no}`" :open="p.no === 0" class="group/phase text-sm">
+            <summary class="flex cursor-pointer list-none items-center gap-3 my-1 rounded-lg px-4 py-3 transition-colors hover:bg-secondary [&::-webkit-details-marker]:hidden">
               <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span class="font-semibold">{{ p.no }}단계 {{ p.name }}</span>
                 <span class="tabular-nums text-muted-foreground">{{ shortDay(p.from) }} ~ {{ shortDay(p.to) }}<span class="sm:hidden"> · {{ p.hours }}시간</span></span>
@@ -70,10 +71,10 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
               </span>
               <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform group-open/phase:rotate-180" aria-hidden="true" />
             </summary>
-            <ul class="max-w-[75ch] list-disc space-y-1 pb-3 pl-5">
+            <ul class="max-w-[75ch] list-disc space-y-1 pb-3 pl-9 pr-4">
               <li v-for="b in p.body" :key="b">{{ b }}</li>
             </ul>
-            <p v-if="p.body.some(b => b.includes('핵심카드 20장'))" class="pb-3"><EiaLink :href="docHref('cards')">핵심카드 20장</EiaLink></p>
+            <p v-if="p.body.some(b => b.includes('핵심카드 20장'))" class="pb-3 pl-9"><EiaLink :href="docHref('cards')">핵심카드 20장</EiaLink></p>
           </details>
         </li>
       </ol>
@@ -108,7 +109,7 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
 
     <EiaFold title="법령 확인일" :hint="nextLaw ? `다음 ${lawDay(nextLaw)}` : '모두 마침'">
       <dl class="divide-y divide-border text-sm">
-        <div v-for="l in plan.laws" :key="l.date" :class="cn('grid gap-x-3 break-keep py-2 sm:grid-cols-[14rem_minmax(0,1fr)]', l.date < today && 'text-muted-foreground')">
+        <div v-for="l in plan.laws" :key="l.date" :class="cn('grid gap-x-3 break-keep py-2 sm:grid-cols-[14rem_minmax(0,1fr)]', lawEnd(l) < today && 'text-muted-foreground')">
           <dt class="tabular-nums">{{ lawDay(l) }}</dt><dd>{{ l.what }}</dd>
         </div>
       </dl>
@@ -117,7 +118,7 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
     <EiaFold title="날짜별 볼 자료 제안" :hint="nextDay ? `${nextDay.date === today ? '오늘' : '다음'} ${shortDay(nextDay.date)} ${nextDay.subject} · ${refsText(data, nextDay)}` : '모두 지남'">
       <ul class="divide-y divide-border text-sm">
         <li v-for="d in data.start.days" :key="d.date" :class="d.date < today && 'text-muted-foreground'">
-          <button type="button" class="flex w-full items-center gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-secondary pointer-coarse:min-h-11" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
+          <button type="button" class="flex w-full items-center gap-3 rounded-lg px-4 py-2.5 text-left transition-colors hover:bg-secondary pointer-coarse:min-h-11" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
             <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
               <span class="w-20 tabular-nums">{{ shortDay(d.date) }}</span><b class="min-w-12 font-semibold">{{ d.subject }}</b><span class="min-w-0 wrap-anywhere">{{ refsText(data, d) }}</span>
             </span>

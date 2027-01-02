@@ -64,6 +64,10 @@ export interface EiaStudy {
   items: { no: number; title: string; ep: number }[];
   cards: { no: number; title: string }[];
   extra: { no: number; title: string }[];
+  /** 200주제 카드 — 주제마다 한 장씩 늘어난다. no 는 '006', 'N01'. 예전 자료 묶음에는 없다 */
+  topics?: { no: string; title: string; subject: string }[];
+  /** 200주제 원장 문서가 있는지 */
+  topicBook?: boolean;
   laws: Record<string, string>;
   /** 법·시행령·시행규칙의 조문. doc 은 문서 이름, at 은 문서 안 위치 */
   articles: { doc: string; no: string; title: string; at: string }[];

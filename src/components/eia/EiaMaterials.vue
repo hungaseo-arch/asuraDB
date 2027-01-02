@@ -14,7 +14,7 @@ import { pins } from '@/components/eia/pins';
 import { WORDS } from '@/components/eia/words';
 import { CARD, H2, OWN, SMALL_BTN, TEXT_BTN, chip, tie } from '@/components/eia/ui';
 import { refsText } from '@/components/eia/refs';
-import { cn } from '@/lib/utils';
+import { cn, escapeRegExp } from '@/lib/utils';
 import { docHref, shortDay, shortSubject, summaryHref, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy }>();
@@ -52,6 +52,11 @@ const GROUPS = computed(() => [
     ...props.data.checks.map(d => doc(`check${d.replace(/-/g, '')}`, `주간점검 ${shortDay(d)}`, '지난주 평가와 다음 주 배정')),
   ] },
 ]);
+
+// ── 200주제 카드 ── 과목 지도와 같은 과목 차례로 묶는다
+const topics = computed(() => (props.data.topics ?? []).map(t => ({ ...t, n: t.no.replace(/^0+/, ''), href: docHref(`topic${t.no}`) })));
+const topicGroups = computed(() => props.data.maps.map(m => ({ subject: m.subject, list: topics.value.filter(t => shortSubject(t.subject) === shortSubject(m.subject)) })).filter(g => g.list.length));
+const BOOK = doc('topics', '200주제 원장', '주제마다 상태, 기한, 카드');
 
 const figure = ref<InstanceType<typeof EiaMapModal>>();
 
@@ -91,13 +96,15 @@ const LAW = { act: '환경영향평가법', decree: '시행령', rule: '시행�
 const FIRST = 5;
 interface Hit { key: string; kind: string; text: string; /** 찾을 때 볼 글자. 없으면 text */ find?: string; href?: string; open?: () => void }
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '');
-const all = computed<(Hit & { no?: number })[]>(() => {
+const all = computed<(Hit & { no?: number | string })[]>(() => {
   const { items, cards, extra, episodes, maps, articles } = props.data;
   return [
     ...ORDER.map(d => ({ key: d.href, kind: '문서', text: d.label, href: d.href })),
     ...GROUPS.value.flatMap(g => g.list.map(d => ({ key: d.href, kind: g.title.split('·')[0], text: d.label, href: d.href }))),
     ...maps.flatMap(m => m.rows.map(r => ({ key: `m${m.period}${keyOf(r)}`, kind: '과목 지도', text: `${shortSubject(m.subject)}\u00a0· ${topicOf(r.topic)}`, find: `${r.scope} ${r.topic} ${r.gap}`, open: () => void showTopic(m.period, r) }))),
     ...cards.map(c => ({ key: `c${c.no}`, kind: '핵심카드', no: c.no, text: `카드 ${c.no}. ${c.title}`, href: docHref('cards', `c${c.no}`) })),
+    ...(props.data.topicBook ? [{ key: BOOK.href, kind: '문서', text: BOOK.label, href: BOOK.href }] : []),
+    ...topics.value.map(t => ({ key: `w${t.no}`, kind: '주제 카드', no: t.no.startsWith('N') ? t.no.toLowerCase() : Number(t.no), text: `주제 ${t.n}. ${t.title}`, href: t.href })),
     ...items.map(i => ({ key: `i${i.no}`, kind: '100선', no: i.no, text: `${i.no}. ${i.title}`, href: summaryHref(epOf(i.ep), i.no) })),
     ...extra.map(e => ({ key: `s${e.no}`, kind: '보강 분야', text: e.title, href: docHref('extra', `s${e.no}`) })),
     ...episodes.filter(e => e.summary).map(e => ({ key: `e${e.ep}`, kind: '요약서', text: `${e.ep} ${e.name}`, href: summaryHref(e.ep) })),
@@ -116,14 +123,19 @@ const korean = computed(() => ENGLISH[norm(word.value)] ?? '');
 const INITIALS = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
 const initials = (s: string) => s.replace(/[가-힣]/g, c => INITIALS[Math.floor((c.charCodeAt(0) - 0xac00) / 588)]);
 const byInitials = computed(() => /^[ㄱ-ㅎ]{2,}$/.test(norm(word.value)));
+const numberQuery = computed(() => norm(word.value).match(/^(주제(?:카드)?|카드|핵심카드|100선)?제?(n?\d+)(번|문|문항|장)?$/));
+const numberKind: Record<string, string> = { 주제: '주제 카드', 주제카드: '주제 카드', 카드: '핵심카드', 핵심카드: '핵심카드', '100선': '100선' };
 /** 띄어 쓴 낱말은 순서와 상관없이 모두 들어 있으면 된다 — '수질 기준' → 수질환경기준 */
 const exact = computed(() => {
   const words = word.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   if (byInitials.value) return all.value.filter(h => initials(norm(h.text)).includes(norm(word.value)));
-  // 번호로 찾기 — 21, 21번, 제21문, 카드 3, 100선 21
-  const no = norm(word.value).match(/^(카드|핵심카드|100선)?제?(\d+)(번|문|문항|장)?$/);
-  if (no) return all.value.filter(h => h.no === Number(no[2]) && (!no[1] || h.kind === (no[1] === '100선' ? '100선' : '핵심카드')));
+  // 번호로 찾기 — 079, 주제 79, N01, 카드 3, 100선 21
+  if (numberQuery.value) {
+    const [, prefix, id] = numberQuery.value;
+    const no = id.startsWith('n') ? `n${String(Number(id.slice(1))).padStart(2, '0')}` : Number(id);
+    return all.value.filter(h => h.no === no && (!prefix || h.kind === numberKind[prefix]));
+  }
   const having = (list: string[]) => all.value.filter(h => { const text = norm(h.find ?? h.text); return list.every(w => text.includes(w)); });
   const found = having(words);
   return found.length || !korean.value ? found : having([korean.value]);
@@ -131,8 +143,8 @@ const exact = computed(() => {
 /** 맞는 것이 없으면 글자 차례가 같고 사이에 네 글자까지 낀 제목 — '수질기준' → 수질환경기준 */
 const near = computed(() => {
   const chars = [...norm(word.value)];
-  if (exact.value.length || byInitials.value || chars.length < 3) return [];
-  const like = new RegExp(chars.map(c => c.replace(/[^\p{L}\p{N}]/gu, '\\$&')).join('.{0,4}'), 'u');
+  if (exact.value.length || numberQuery.value || byInitials.value || chars.length < 3) return [];
+  const like = new RegExp(chars.map(escapeRegExp).join('.{0,4}'), 'u');
   return all.value.filter(h => like.test(norm(h.text)));
 });
 /** 오타 — 맞는 것도 비슷한 것도 없으면 제목 속 낱말 가운데 한 글자(긴 말은 두 글자) 다른 것을 권한다. '스코빙' → 스코핑 */
@@ -167,14 +179,14 @@ const groups = computed(() => {
 // ── 본문에서 찾기 ── 번호로 찾을 때는 제목이면 충분하다
 const inText = computed(() => {
   const w = korean.value ? [korean.value] : word.value.trim().split(/\s+/).filter(Boolean);
-  return byInitials.value || norm(w.join('')).length < 2 || /^(카드|핵심카드|100선)?제?\d+(번|문|문항|장)?$/.test(norm(word.value)) ? [] : w;
+  return byInitials.value || numberQuery.value || norm(w.join('')).length < 2 ? [] : w;
 });
 const { places: inBody, state: textState, load: loadText } = useInText(inText);
 /** 위의 이름 결과에 이미 나온 자리는 뺀다 */
 const places = computed(() => { const shown = new Set(hits.value.map(h => h.href)); return inBody.value.filter(p => !shown.has(p.href)); });
 const shownPlaces = ref(FIRST);
 /** 문서 이름은 이 화면의 이름을 그대로 쓴다 */
-const nameOf = computed(() => new Map([...ORDER, ...GROUPS.value.flatMap(g => g.list)].map(d => [d.href, d.label])));
+const nameOf = computed(() => new Map([...ORDER, BOOK, ...GROUPS.value.flatMap(g => g.list), ...topics.value.map(t => ({ href: t.href, label: `주제 ${t.n}. ${t.title}` }))].map(d => [d.href, d.label])));
 const placeName = (href: string) => {
   const open = href.replace(/&at=.*$/, '');
   return nameOf.value.get(open) ?? `${open.split('/').pop()} 요약서`;
@@ -250,7 +262,7 @@ function numbers(list: number[]): string {
 <template>
   <div class="space-y-4">
     <section :class="CARD" aria-labelledby="eia-find-l">
-      <div class="form-field relative max-w-xl">
+      <div class="form-field relative">
         <label id="eia-find-l" for="eia-find">자료 찾기</label>
         <input id="eia-find" v-model="word" type="search" autocomplete="off" placeholder="예: 스코핑" aria-describedby="eia-find-how" aria-keyshortcuts="Alt+/" :class="['[&::-webkit-search-cancel-button]:hidden', word && 'pr-11!']" @keydown.enter="toFirst" @keydown.down="moveHit($event, 1)">
         <button v-if="word" type="button" class="absolute bottom-0 right-0 grid h-full max-h-11 w-11 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:min-h-11" aria-label="찾는 말 지우기" @click="find('')"><X class="size-4" aria-hidden="true" /></button>
@@ -263,7 +275,7 @@ function numbers(list: number[]): string {
       <p class="sr-only" role="status">{{ said }}</p>
 
       <div v-if="word.trim()" ref="results" class="mt-3" @keydown.down.exact="moveHit($event, 1)" @keydown.up.exact="moveHit($event, -1)">
-        <dl v-if="meanings.length" class="mb-3 max-w-[65ch] divide-y divide-border rounded-lg bg-secondary px-3 text-sm text-secondary-foreground" aria-label="화면에 나오는 말">
+        <dl v-if="meanings.length" class="mb-3 divide-y divide-border rounded-lg bg-secondary px-3 text-sm text-secondary-foreground" aria-label="화면에 나오는 말">
           <div v-for="m in meanings" :key="m.term" class="py-2"><dt class="font-medium">{{ m.term }}</dt><dd>{{ m.what }}</dd></div>
         </dl>
         <p v-if="!hits.length && meanings.length && !(inText.length && textState === 'loading')" class="text-sm">화면에 나오는 말입니다. 이 이름의 자료는 없습니다.</p>
@@ -295,7 +307,7 @@ function numbers(list: number[]): string {
           <ul class="divide-y divide-border" data-places @click.capture="remember">
             <li v-for="p in places.slice(0, shownPlaces)" :key="p.key" class="py-2">
               <EiaLink :href="p.href" class="max-w-full wrap-anywhere">{{ placeName(p.href) }}{{ p.head && `, ${p.head}` }}</EiaLink>
-              <p v-if="p.piece" class="max-w-[75ch] text-sm wrap-anywhere text-muted-foreground">{{ p.piece[0] }}<mark class="bg-primary-soft font-semibold text-foreground">{{ p.piece[1] }}</mark>{{ p.piece[2] }}<span v-if="p.count > 1" class="whitespace-nowrap tabular-nums"> ({{ p.count }}번 나옴)</span></p>
+              <p v-if="p.piece" class="text-sm wrap-anywhere text-muted-foreground">{{ p.piece[0] }}<mark class="bg-primary-soft font-semibold text-foreground">{{ p.piece[1] }}</mark>{{ p.piece[2] }}<span v-if="p.count > 1" class="whitespace-nowrap tabular-nums"> ({{ p.count }}번 나옴)</span></p>
             </li>
           </ul>
           <button v-if="places.length > shownPlaces" data-more type="button" :class="[SMALL_BTN, 'mt-1']" @click="showPlaces">본문 {{ Math.min(10, places.length - shownPlaces) }}곳 더 보기({{ shownPlaces }}/{{ places.length }})</button>
@@ -336,17 +348,17 @@ function numbers(list: number[]): string {
         </div>
         <label class="flex min-h-6 items-center gap-2 text-sm pointer-coarse:min-h-11"><input v-model="gapOnly" type="checkbox" class="size-4 accent-primary"> 보강할 것만(4과목 {{ gapCount }}건)</label>
       </div>
-      <p class="mt-4 text-sm"><b class="font-semibold">{{ map.center }}</b> <span class="text-muted-foreground">{{ map.period }}교시 {{ map.time }}</span></p>
-      <p class="mt-1 max-w-[65ch] text-sm">{{ map.first }} <span class="text-muted-foreground">(중심 주제와 첫 문장은 {{ OWN }})</span></p>
-      <p class="mt-1 max-w-[65ch] text-sm text-muted-foreground">「보강할 것」은 시험에 나왔는데 자료가 아직 없거나 모자란 부분입니다.</p>
+      <p class="mt-4 px-3 text-sm"><b class="font-semibold">{{ map.center }}</b> <span class="text-muted-foreground">{{ map.period }}교시 {{ map.time }}</span></p>
+      <p class="mt-1 px-3 text-sm">{{ map.first }} <span class="text-muted-foreground">(중심 주제와 첫 문장은 {{ OWN }})</span></p>
+      <p class="mt-1 px-3 text-sm text-muted-foreground">「보강할 것」은 시험에 나왔는데 자료가 아직 없거나 모자란 부분입니다.</p>
 
-      <div class="mt-4 hidden gap-x-4 border-b border-border py-1.5 text-xs font-medium text-muted-foreground md:grid md:grid-cols-3" aria-hidden="true"><span>빈출 주제 · 문항 수</span><span>볼 자료</span><span>보강할 것</span></div>
-      <p v-if="!scopes.length" class="mt-4 text-sm">이 과목에는 보강할 것이 없습니다.</p>
+      <div class="mt-4 hidden gap-x-4 border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground md:grid md:grid-cols-3" aria-hidden="true"><span>빈출 주제 · 문항 수</span><span>볼 자료</span><span>보강할 것</span></div>
+      <p v-if="!scopes.length" class="mt-4 px-3 text-sm">이 과목에는 보강할 것이 없습니다.</p>
       <div v-for="g in scopes" :key="g.scope" class="mt-4">
-        <h3 class="text-sm font-semibold">{{ g.scope }}</h3>
+        <h3 class="px-3 text-sm font-semibold">{{ g.scope }}</h3>
         <ul class="divide-y divide-border text-sm">
-          <li v-for="r in g.rows" :key="r.topic" class="py-2">
-            <div class="grid items-baseline gap-x-4 md:grid-cols-3">
+          <li v-for="r in g.rows" :key="r.topic" class="py-2.5">
+            <div class="grid items-baseline gap-x-4 px-3 md:grid-cols-3">
               <p class="wrap-anywhere">{{ topicOf(r.topic) }}</p>
               <div class="min-w-0">
                 <button v-if="hasDetail(r)" type="button" :class="[TEXT_BTN, '-ml-2 max-w-full text-left wrap-anywhere']" :aria-expanded="opened === keyOf(r)" :aria-label="`${topicOf(r.topic)} 볼 자료 ${refsText(data, r)}`" @click="opened = opened === keyOf(r) ? '' : keyOf(r)">
@@ -375,9 +387,23 @@ function numbers(list: number[]): string {
       </ol>
     </EiaFold>
 
+    <EiaFold v-if="topics.length || data.topicBook" :title="`200주제 카드 ${topics.length}장`" hint="기출 주제마다 한 장, 만드는 대로 추가">
+      <p v-if="data.topicBook" class="flex flex-wrap items-baseline gap-x-3 px-3 text-sm"><EiaLink :href="BOOK.href">{{ BOOK.label }}</EiaLink><span class="text-muted-foreground">{{ BOOK.what }}</span></p>
+      <div v-for="g in topicGroups" :key="g.subject" class="mt-4">
+        <h3 class="px-3 text-sm font-semibold">{{ shortSubject(g.subject) }} <span class="font-normal tabular-nums text-muted-foreground">{{ g.list.length }}장</span></h3>
+        <ol class="gap-x-8 text-sm lg:columns-2">
+          <li v-for="t in g.list" :key="t.no" class="flex break-inside-avoid items-baseline gap-2 border-b border-border px-3 py-2 pointer-coarse:py-0.5">
+            <span class="w-7 shrink-0 text-right tabular-nums text-muted-foreground">{{ t.n }}</span>
+            <EiaLink :href="t.href" class="min-w-0 flex-1">{{ t.title }}</EiaLink>
+            <EiaPin class="self-center" :href="t.href" :text="`주제 ${t.n}. ${t.title}`" />
+          </li>
+        </ol>
+      </div>
+    </EiaFold>
+
     <EiaFold :title="`요약서·음원 ${data.episodes.length}편`" hint="음원은 구글 드라이브에서 열림, 문항별 시작 시각은 대본에 있음">
       <ul class="divide-y divide-border text-sm">
-        <li v-for="e in data.episodes" :key="e.ep" class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+        <li v-for="e in data.episodes" :key="e.ep" class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-2.5">
           <div class="min-w-0 flex-1 basis-56">
             <p><b class="font-semibold">{{ e.ep }}</b> {{ e.name }}</p>
             <p class="text-xs tabular-nums text-muted-foreground">{{ numbers(e.items) }}번<template v-if="e.date"> · 청취일 {{ shortDay(e.date) }}</template></p>
@@ -393,7 +419,7 @@ function numbers(list: number[]): string {
 
     <EiaFold v-for="g in GROUPS" :key="g.title" :title="g.title" :hint="g.hint">
       <ul class="divide-y divide-border text-sm">
-        <li v-for="d in g.list" :key="d.href" class="flex flex-wrap items-baseline gap-x-3 py-2 pointer-coarse:py-0.5">
+        <li v-for="d in g.list" :key="d.href" class="flex flex-wrap items-baseline gap-x-3 px-3 py-2.5 pointer-coarse:py-0.5">
           <EiaLink :href="d.href">{{ d.label }}</EiaLink><span class="text-muted-foreground">{{ d.what }}</span>
         </li>
       </ul>

@@ -84,7 +84,8 @@ def tables(text: str) -> list[dict]:
     cur: list[list[str]] = []
     for line in text.splitlines() + [""]:
         if line.startswith("|"):
-            cells = [c.strip() for c in re.sub(r"^\|{2,}", "|", line.strip()).strip("|").split("|")]
+            row = re.sub(r"^\|{2,}", "|", line.strip()).strip("|")
+            cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", row)]  # '\|' 는 칸을 나누지 않는 글자
             cur.append(cells)
         elif cur:
             if len(cur) >= 2 and all(re.fullmatch(r":?-+:?", c) for c in cur[1]):
@@ -501,6 +502,8 @@ ol:has(>li.n),ul:has(>li.n){display:grid;grid-template-columns:max-content minma
 li.w{list-style:none;text-indent:-1.3em}:has(>li.n)>li.w:not(.n){margin-left:0;padding-left:1.3em}li.w>ul,li.w>ol,li.w a.r{text-indent:0}
 h4.o{display:flex;column-gap:.3em;margin:18px 0 6px;font-size:1.0625rem;line-height:1.5;color:var(--brand)}h4.o span{flex:none;min-width:1.5em}div.o{margin-left:22px}
 :is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n,div.o>ol>li.n{margin-top:8px}
+li.n>div>:is(ol,ul):has(>li.n){padding-left:0}li.n>div>:is(ol,ul):first-child{margin-top:0}li.n>div>:is(ol,ul):first-child>li:first-child{margin-top:0}
+.kw{margin-top:2px}.kw>span{display:inline-block;max-width:100%;margin-right:.25em}
 :is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>.d,:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>div>.h,div.o>ol>li.n>.d,div.o>ol>li.n>div>.h{font-size:1rem;font-weight:700}
 blockquote{margin:8px 0;padding:8px 14px;background:var(--soft);border-left:4px solid var(--brand)}
 .t{overflow-x:auto;margin:6px 0 12px}table{width:100%;border-collapse:collapse;font-size:.875rem}
@@ -527,15 +530,38 @@ li.n>div>a.r:first-child{display:inline;margin-left:-5px}
 """
 
 
+# 200주제 카드는 A4 한 쪽으로 인쇄한다 — 두 단, 작은 글자. 화면에는 영향이 없다
+TOPIC_CSS = """<style>@page{size:A4;margin:8mm}
+@media print{html{font-size:10px!important}body{font-size:8.3pt!important;line-height:1.36!important}main{columns:2;column-gap:5mm}h1{column-span:all;font-size:12pt!important;margin:0 0 1.5mm!important;padding:0!important}
+h2{font-size:9.4pt!important;margin:1.6mm 0 .8mm!important;padding:.5mm 2mm!important}h3{font-size:8.8pt!important;margin:1mm 0 .3mm!important}:is(ul,ol,p){margin:.2mm 0!important}li{margin:0!important}:is(th,td){padding:.4mm 1mm!important;font-size:7.6pt!important;line-height:1.25!important}
+:is(ol,ul):has(>li.n){display:block!important;padding-left:1.7em!important}li.n{display:block!important}li.n>span:first-child{float:left;margin-left:-1.7em}li:not(:has(li)),tr{break-inside:avoid}:is(h2,h3),li.n>div>.h{break-after:avoid}
+.t{margin:.6mm 0!important;overflow:visible!important}table{min-width:0!important;width:100%}a.r{color:inherit!important;text-decoration:none!important}}
+/* 도식 */
+.fg{margin:6px 0 14px;padding:0;list-style:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}.fg :is(ul,ol){margin:0;padding:0;list-style:none}.fg li{margin:0}:is(.ct,.rw,.nm)>li>b,.nm span,.bd>b{display:block}.fg small{display:block;font-size:.8125rem;color:var(--muted);font-weight:400}.fg em{font-style:normal;font-weight:700;color:var(--brand)}
+.ct,.nm,.cp{display:flex;flex-wrap:wrap;gap:8px}.ct>li{flex:1 1 13.5rem;min-width:0;padding:9px 12px;border:1px solid var(--card-line);border-radius:8px}.ct>li.wide{flex-basis:100%}.ct p{margin:5px 0 0;padding-top:5px;border-top:1px solid var(--line)}
+.cp>li{flex:1 1 auto;max-width:100%;padding:6px 11px;border-radius:6px;background:var(--soft)}.cp>li.wide{flex-basis:100%;padding:0;background:none}.cp .fl{margin:0}.cp i{margin-right:7px;font-style:normal;font-weight:700;color:var(--label)}
+.rw>li{display:grid;grid-template-columns:9.5rem minmax(0,1fr);gap:12px;padding:7px 2px;border-bottom:1px solid var(--line)}.rw>li:first-child{border-top:1px solid var(--line)}
+.nm>li{flex:1 1 11rem;padding:9px 12px;border-radius:8px;background:var(--tint)}.nm b{font-size:1rem;line-height:1.45}.nm span{font-size:.8125rem;color:var(--muted)}
+.fl{display:flex;flex-wrap:wrap;gap:8px 22px}.fl>li{position:relative;min-width:min-content;overflow-wrap:break-word;flex:1 1 7.5rem;padding:9px 11px;border:1px solid var(--edge);border-radius:8px;background:var(--soft2);text-align:center}.fl>li:not(:last-child)::after{content:"→";position:absolute;left:100%;top:50%;width:22px;transform:translateY(-50%);text-align:center;font-weight:700;color:var(--mid)}.fl.long{padding-right:22px}.ct .fl{margin-top:5px}.ct .fl>li{padding:5px 8px}
+.bd{padding:10px 12px;border:1px solid var(--card-line);border-radius:8px}.bd>b{margin-bottom:6px}.bd li{display:grid;grid-template-columns:9.5rem minmax(0,1fr) 11rem;gap:10px;align-items:center;padding:3px 0}.bd u{position:relative;display:block;height:14px;background:var(--soft);text-decoration:none}.bd u>i{position:absolute;inset-block:0;background:var(--mid)}.bd u>i+i{background:var(--edge)}.bd li>em{line-height:1.4}.bd .ax{font-size:.75rem;color:var(--muted)}.bd .ax u{display:flex;justify-content:space-between;height:auto;background:none}
+.pi{display:grid;grid-template-columns:minmax(0,1fr) 22px minmax(0,1fr);gap:8px 6px}.pi h3{margin:12px 0 0}.pi>div{padding:9px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--soft2)}.pi>div.q{border-color:var(--warn-edge);background:var(--warn-soft)}.pi>i{align-self:center;text-align:center;font-style:normal;font-weight:700;color:var(--mid)}.pi li+li{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}.pi li li,.pi li li+li{margin:3px 0 0;padding:0;border:0}.pi .no{display:inline;margin-right:5px}
+@media screen and (max-width:640px){.rw>li{grid-template-columns:1fr;gap:1px}.fl,.fl.long{flex-direction:column;gap:20px;padding-right:0}.fl>li{flex:none}.fl>li:not(:last-child)::after{content:"↓";left:0;width:100%;top:100%;transform:none;line-height:20px}.bd li{grid-template-columns:1fr auto;gap:2px 10px}.bd u{grid-area:2/1/3/3}.bd .ax span{display:none}.bd .ax u{grid-area:1/1/2/3}.pi,.pi.deep{grid-template-columns:1fr 1fr}.pi>:is(div,i){grid-column:1/-1}.pi>h3+i{display:none}.pi>i{transform:rotate(90deg)}.pi.two{display:flex;flex-direction:column}.pi.two>h3+i+h3{order:1}.pi.two>div:last-child{order:2}}
+@media print{.fg{margin-right:.3mm!important;margin-block:.5mm 1mm!important;break-before:avoid}.fg>li{break-inside:avoid}.fg small,.nm span,.bd .ax{font-size:7pt!important}.ct,.nm,.cp{gap:.7mm}.ct>li{flex-basis:36mm;padding:.5mm 1.3mm;border-radius:1mm}.ct p{margin:.3mm 0 0!important;padding-top:.3mm}.cp>li{padding:.3mm 1.3mm;border-radius:1mm}.cp i{margin-right:1mm}.rw>li{grid-template-columns:22mm minmax(0,1fr);gap:1.5mm;padding:.4mm 0}.nm>li{flex-basis:28mm;padding:.5mm 1.3mm;border-radius:1mm}.nm b{font-size:8pt!important;line-height:1.3}.fl{gap:.8mm 3.4mm}.fl.long{padding-right:3.4mm}.fl>li,.ct .fl>li{flex-basis:12mm;padding:.4mm .8mm;border-radius:1mm}.fl>li:not(:last-child)::after{width:3.4mm}.bd{padding:.7mm 1.3mm;border-radius:1mm;break-inside:avoid}.bd>b{margin-bottom:.3mm}.bd li{grid-template-columns:22mm minmax(0,1fr) 28mm;gap:1.5mm;padding:.2mm 0}.bd u{height:2mm}.pi{grid-template-columns:minmax(0,1fr) 3mm minmax(0,1fr);gap:.8mm .5mm}.pi.deep{grid-template-columns:minmax(0,2fr) 3mm minmax(0,3fr)}.pi h3{break-after:avoid}.pi>div{break-inside:avoid;padding:.6mm 1.3mm;border-radius:1mm}.pi li+li{margin-top:.4mm!important;padding-top:.4mm}.pi li li,.pi li li+li{margin:.2mm 0 0!important;padding:0}}
+</style>"""
+# 200주제 카드의 파일 번호 — 기출 주제는 001~170, 최신 주제는 N01~N30
+TOPIC = r"(\d{3}|N\d\d)"
+
+
 def inline(s: str) -> str:
     s = html.escape(s, quote=False)
     s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
     s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
     s = re.sub(r"(?<![\w\]])\[([ x])\](?![(\[])", lambda m: f'<span role="img" aria-label="{"완료" if m[1] == "x" else "아직"}">{"☑" if m[1] == "x" else "☐"}</span>', s)
     s = re.sub(r"==(.+?)==", r"<mark>\1</mark>", s.replace("==노란 강조==", "==밑줄 강조=="))  # 화면의 강조는 밑줄(DOC_CSS)
+    s = re.sub(rf"\[\[(?:[^\]|]*/)?{TOPIC}_[^\]|]+\|([^\]]+)\]\]", lambda m: link(f"open=doc/topic{m[1]}", m[2]), s)
     s = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", s)
     s = re.sub(r"\[\[([^\]]+)\]\]", lambda m: m[1].split("/")[-1], s)
-    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s\"]+)\)", r'<a class="r" href="\2" target="_blank" rel="noopener">\1</a>', s)
+    s = re.sub(r"\[([^\]]+)\]\((https?://(?:[^()\s\"]|\([^()\s\"]*\))+)\)", r'<a class="r" href="\2" target="_blank" rel="noopener">\1</a>', s)
     # 답안 뼈대 카드의 근거 표시([법 L12]) 는 옅게
     return re.sub(r"(\[(?:법|령|규|별|규별) L[^\]]+\])", r'<span class="src">\1</span>', s)
 
@@ -555,6 +581,48 @@ MARKER = re.compile(r"(\**)((?:[①-⑳㉑-㉟⑴-⒇]'?|\((?:\d{1,2}|[가-하])
 # 개요 번호: 'Ⅰ. 제목' 은 아래 내용을 한 단계 들이고, '1. 제목 : …' 은 제목까지만 굵게 한다(굵기는 하위 항목이 있는 목록에만, DOC_CSS)
 ROMAN = re.compile(r"([Ⅰ-Ⅻ]\.) (.+)")
 HEAD = re.compile(r"([^*`\[:→]{1,30}?)((?: :| →)(?: .*)?)")
+
+
+# 한 항목 안에 이어 쓴 번호(① … ② …, 가. … 나. …, 1) … 2) …)는 아래 단계 목록으로 나눈다. 번호가 첫 번호부터 차례로 이어질 때만
+RUNS = [list("①②③④⑤⑥⑦⑧⑨⑩"), [f"{c}." for c in "가나다라마바사아자차카타파하"], [f"{c})" for c in "가나다라마바사아자차카타파하"], [f"{n})" for n in range(1, 15)]]
+
+
+def split_run(item: str) -> tuple[str, list[tuple[str, str]]]:
+    """'머리 : ① 가 ② 나' → ('머리 :', [('①', '가'), ('②', '나')]). 나눌 것이 없으면 (item, [])."""
+    for marks in RUNS:
+        m = re.search(rf"(?<= [:→=]) {re.escape(marks[0])} ?(?=\S)", item)
+        if not m:
+            continue
+        parts, at, pos = [], m.end(), m.end()
+        for k, mark in enumerate(marks[1:], 1):
+            n = re.search(rf"(?:,| /)? {re.escape(mark)} ?(?=\S)", item[pos:])
+            parts.append((marks[k - 1], item[at:pos + n.start()] if n else item[at:]))
+            if not n:
+                break
+            at = pos = pos + n.end()
+        if len(parts) > 1 and all(len(t) > 3 and not re.match(r"(?:및|또는|과|와|외|부터) ", t) for _, t in parts):
+            return item[:m.start()], parts
+    return item, []
+
+
+# '암기 키워드 : 가 / 나 / 다' 는 콜론 다음 줄부터, 낱말 묶음이 중간에서 끊기지 않게 둔다
+KEYWORDS = re.compile(r"((?:암기 )?키워드) : (.+)")
+
+
+def keywords(text: str) -> str:
+    cut, tail = (" / ", " /") if " / " in text else (", ", ",")
+    words = text.split(cut)
+    return '<div class="kw">' + " ".join(f"<span>{inline(w)}{tail if k < len(words) else ''}</span>" for k, w in enumerate(words, 1)) + "</div>"
+
+
+def group_sub(page: str) -> str:
+    """잇달아 나온 '2-가) … 2-나) …' 를 '2)' 아래 '가) … 나) …' 로 묶어 번호 칸을 맞춘다."""
+    one = r'<li class="n"><span>%s-([가-하]\))</span>(<div>(?:(?!<li|</li>).)*</div></li>)'
+
+    def sub(m: re.Match) -> str:
+        items = re.sub(one % r"\d+", r'<li class="n"><span>\1</span>\2', m[0], flags=re.S)
+        return f'<li class="n"><span>{m[1]})</span><div><ul>{items}</ul></div></li>'
+    return re.sub(r'<li class="n"><span>(\d+)-[가-하]\)</span><div>(?:(?!<li|</li>).)*</div></li>(?:<li class="n"><span>\1-[가-하]\)</span><div>(?:(?!<li|</li>).)*</div></li>)+', sub, page, flags=re.S)
 
 
 NAV = r"((?:카드 )?\d+(?=\.)|제\d+장(?:의\d+)?|\[별표 [\d의]+\])\.? *(.+)"
@@ -695,7 +763,7 @@ def tidy(text: str) -> str:
     return re.sub(rf"({RAW}|`[^`\n]+`)|{COLON.pattern}", lambda m: m[1] or f"{m[2]} :{m[3]} ", "".join(parts))
 
 
-def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
+def to_html(text: str, anchor: str | None = None, prefix: str = "", runs: bool = True) -> str:
     """이 노트들이 쓰는 문법(제목·중첩 목록·표·인용·코드·문단)만 바꾼다.
 
     anchor 는 제목(##)에서 번호를 잡는 정규식이고, 그 제목에 id=prefix+번호 를 단다(없으면 차례대로 h1, h2 …).
@@ -765,19 +833,26 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
                 stack.append((depth, kind))
             # 번호가 있으면 글머리표를 빼고 그 자리에 번호를 둔다(번호와 글머리표 중 하나만)
             item = li[3].removeprefix("※ ") if li[2] in "-*" else f"{li[2]} {li[3]}"
+            item, run = split_run(item) if runs else (item, [])
             m = MARKER.fullmatch(item) if li[2] not in "-*" or NUMBERED.match(item) else None
             if m:
                 no, rest = f"<b>{m[2]}</b>" if m[1] else m[2], inline(m[1] + m[3])
                 top = re.fullmatch(r"\d+\.", m[2])
                 mark = ' class="d"' if top else ""
                 head = HEAD.fullmatch(m[3]) if top and not m[1] else None
-                if head:
+                kw = KEYWORDS.fullmatch(m[3])
+                if kw:
+                    rest = f'<span class="h">{kw[1]}</span> :{keywords(kw[2])}'
+                elif head:
                     rest = f'<span class="h">{inline(head[1])}</span>{inline(head[2])}'
                 elif top and len(m[3]) <= 80 and re.match(rf" {{{depth + 1},}}([-*]|\d+[.)]) ", lines[i + 1]):
                     rest = f'<span class="h">{rest}</span>'
                 body.append(f'<li class="n"><span{mark}>{no}</span><div>{rest}')
             else:
-                body.append(f"<li{' class="w"' if NUMBERED.match(item) else ''}>{inline(item)}")
+                kw = KEYWORDS.fullmatch(item)
+                body.append(f"<li{' class="w"' if NUMBERED.match(item) else ''}>{f'{kw[1]} :{keywords(kw[2])}' if kw else inline(item)}")
+            if run:
+                body.append("<ul>" + "".join(f'<li class="n"><span>{no}</span><div>{inline(t)}</div></li>' for no, t in run) + "</ul>")
             ends.append("</div></li>" if m else "</li>")
         elif h:
             leave()
@@ -807,7 +882,7 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
             body.append(f"<p>{inline(line.strip())}</p>")
     leave()
     need(title and code is None, "문서 제목 또는 코드 묶음")
-    page = "".join(body).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f'<nav id="toc" aria-label="목차">{"".join(links)}</nav>' if len(links) > 2 else "")
+    page = group_sub("".join(body)).replace("</blockquote><blockquote>", "<br>").replace("<!--nav-->", f'<nav id="toc" aria-label="목차">{"".join(links)}</nav>' if len(links) > 2 else "")
     return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f"<title>{html.escape(title)}</title><style>{DOC_CSS}</style></head><body><main>{page}</main></body></html>")
 
@@ -1131,7 +1206,7 @@ TABLE = r"\[별표 ([\d의]+)\]"
 
 
 # 찾기에서 본문을 보지 않는 문서 — 대본(요약서와 같은 내용), 제목만 모은 목차, 기록, 쓰기 전에 보면 안 되는 답
-NO_FIND = re.compile(r"script|check|items$|start$|weeks$|ledger$|sheet$|diagkey$|mock$")
+NO_FIND = re.compile(r"script|check|items$|topics$|start$|weeks$|ledger$|sheet$|diagkey$|mock$")
 
 
 def find_rows(name: str, page: str) -> list[dict]:
@@ -1150,6 +1225,146 @@ def find_rows(name: str, page: str) -> list[dict]:
         if full and (at or len(full) > 40):
             out.append({"open": name, "at": at, "head": head, "text": full[len(head):].lstrip(" :") if law and not h else full})
     return out
+
+
+# ── 200주제 카드의 도식 ─────────────────────────────────────────
+# 노트에는 글머리 목록으로 두고, 화면과 인쇄에서 그 자리에 도식으로 그린다. 목록의 모양을 보고 고르고,
+# 목록 위의 표시로 바꿀 수 있다: <!--번호--> <!--흐름--> <!--목록--> <!--짝--> <!--구간 제목 | 0~60일 | 이름=20~60=설명 | …-->
+ARROW = " → "
+LABEL = re.compile(r"(\*\*.{1,40}?\*\*(?:\([^)]*\))?|[^:→*]{1,40}?) : (.+)")
+TITLED = re.compile(r"(?m)^(\d+\) .+\n)?((?:<!--.+?-->\n)*)((?:- .+(?:\n|\Z)|  +- .+(?:\n|\Z))+)")
+
+
+def fig_items(text: str) -> list[tuple[str, str, list[str]]]:
+    """(번호, 글, 딸린 항목). 번호 줄이 있으면 그 아래 글머리는 딸린 항목이다."""
+    out: list[tuple[str, str, list[str]]] = []
+    numbered = re.search(r"(?m)^\d+\) ", text)
+    for line in text.splitlines():
+        if m := re.match(r"(\d+\)) (.+)", line):
+            out.append((m[1], m[2], []))
+        elif m := re.match(r"( *)- (.+)", line):
+            if (m[1] or numbered) and out:
+                out[-1][2].append(m[2])
+            else:
+                out.append(("", m[2], []))
+    return out
+
+
+def fig_text(s: str) -> str:
+    return inline(tidy(s))
+
+
+def fig_label(s: str) -> tuple[str, str]:
+    m = LABEL.fullmatch(s)
+    return (m[1].replace("**", ""), m[2]) if m else ("", s)
+
+
+def fig_flow(s: str) -> str:
+    def step(x: str) -> str:
+        m = re.fullmatch(r"(.+?)(\([^()]*\))", x.strip())
+        return f"<li>{fig_text(m[1])}<small>{fig_text(m[2][1:-1])}</small></li>" if m else f"<li>{fig_text(x.strip())}</li>"
+    steps = s.split(ARROW)
+    return f'<ol class="fg fl{" long" if len(steps) > 4 else ""}">{"".join(map(step, steps))}</ol>'
+
+
+def fig_band(spec: str) -> str:
+    """눈금 위의 구간. '이름=시작~끝=설명', 끝이 둘이면 뒤쪽은 옅게(연장)."""
+    title, axis, *rows = (x.strip() for x in spec.split("|"))
+    m = re.fullmatch(r"([\d.]+)~([\d.]+)(\D*)", axis)
+    need(m and rows, f"구간 표시 ({spec[:40]})")
+    lo, hi = float(m[1]), float(m[2])
+    at = lambda x: round((x - lo) / (hi - lo) * 100, 2)
+    out = []
+    for r in rows:
+        name, span, say = (r.split("=") + [""])[:3]
+        cut = [float(x) for x in span.split("~")]
+        need(lo <= cut[0] and cut == sorted(cut) and cut[-1] <= hi, f"구간 값 ({r})")
+        bars = "".join(f'<i style="left:{at(a)}%;width:{round(at(b) - at(a), 2)}%"></i>' for a, b in zip(cut, cut[1:]))
+        out.append(f"<li><span>{fig_text(name)}</span><u>{bars}</u><em>{fig_text(say or span + m[3])}</em></li>")
+    return (f'<div class="fg bd"><b>{fig_text(title)}</b><ul>{"".join(out)}<li class="ax" aria-hidden="true"><span></span>'
+            f"<u><span>{m[1]}{m[3]}</span><span>{m[2]}{m[3]}</span></u></li></ul></div>")
+
+
+def fig_list(items: list, marks: str, top: bool) -> str:
+    """항목의 모양에 맞는 도식. 도식이 더 낫지 않으면 빈 글."""
+    if "<!--목록-->" in marks:
+        return ""
+    if len(items) == 1 and ARROW in items[0][1] and not fig_label(items[0][1])[0]:
+        return fig_flow(items[0][1])
+    if "<!--흐름-->" in marks:
+        return fig_flow(ARROW.join(t for _, t, _ in items))
+    pairs = [(*fig_label(t), kids) for _, t, kids in items]
+    named = sum(bool(a or k) for a, _, k in pairs)
+    if "<!--번호-->" in marks or named * 2 < len(pairs):
+        if len(pairs) < 3:
+            return ""
+        no = lambda n: f"<i>{n}</i>" if "<!--번호-->" in marks else ""
+        return '<ul class="fg cp">' + "".join((f'<li class="wide">{fig_flow(t)}</li>' if ARROW in t else f"<li>{no(n)}{fig_text(t)}</li>") for n, (_, t, _) in enumerate(items, 1)) + "</ul>"
+    out = []
+    for a, b, kids in pairs:
+        if kids:
+            rows = "".join(f"<p><em>{fig_text(x)}</em> {fig_text(y)}</p>" if x else f"<p>{fig_text(y)}</p>" for x, y in map(fig_label, kids))
+            out.append(f"<li><b>{fig_text(a or b)}</b>{fig_text(b) if a else ''}{rows}</li>")
+        elif ARROW in b:
+            out.append(f'<li class="wide">{f"<b>{fig_text(a)}</b>" if a else ""}{fig_flow(b)}</li>')
+        else:
+            out.append(f"<li><b>{fig_text(a)}</b><span>{fig_text(b)}</span></li>" if a else f"<li><span>{fig_text(b)}</span></li>")
+    return f'<ul class="fg {"rw" if top and all(a for a, _, _ in pairs) else "ct"}">{"".join(out)}</ul>'
+
+
+def fig_fix(ask: str, fix: str) -> str:
+    """문제점 → 개선방안. 번호가 같은 개수이거나 <!--짝--> 이면 한 줄씩 잇는다."""
+    (h1, a), (h2, b) = (x.split("\n", 1) for x in (ask, fix))
+    one, two = fig_items(a), fig_items(b)
+    need(one and two, "문제점과 개선방안")
+    pair = "<!--짝-->" in a or all(x[0] for x in one + two) and len(one) == len(two)
+    need(not pair or len(one) == len(two), "문제점과 개선방안의 짝")
+
+    def li(x) -> str:
+        kids = "".join(f"<li>{f'<em>{fig_text(k)}</em> : ' if k else ''}{fig_text(t)}</li>" for k, t in map(fig_label, x[2]))
+        return f"<li>{f'<b class="no">{x[0]}</b>' if x[0] else ''}{fig_text(x[1])}{f'<ul>{kids}</ul>' if kids else ''}</li>"
+    rows = list(zip([[x] for x in one], [[x] for x in two])) if pair else [(one, two)]
+    arrow = '<i aria-hidden="true">→</i>'
+    return (f'<div class="fg pi{'' if pair else ' two'}{' deep' if any(x[2] for x in two) else ''}"><h3>{fig_text(h1[4:])}</h3><i></i><h3>{fig_text(h2[4:])}</h3>'
+            + "".join(f'<div class="q"><ul>{"".join(map(li, x))}</ul></div>{arrow}<div><ul>{"".join(map(li, y))}</ul></div>' for x, y in rows) + "</div>")
+
+
+def topic_page(text: str) -> str:
+    figs: list[str] = []
+
+    def hold(fig: str) -> str:
+        figs.append(fig)
+        return f"@@{len(figs) - 1}@@"
+
+    def block(m: re.Match) -> str:
+        title, marks, items = m[1] or "", m[2], m[3]
+        fig = "".join(fig_band(x) for x in re.findall(r"<!--구간 (.+?)-->", marks))
+        body = fig_list(fig_items(items), marks, not title)
+        head = f"- {title}" if "**" in title or not title else re.sub(r"^(\d+\) )(.+?)(\([^()]*\))?\n", lambda t: f"- **{t[1]}{t[2]}**{t[3] or ''}\n", title)
+        rest = "" if body else re.sub(r"(?m)^(?=.)", "  ", items) if title else items
+        if not title:
+            return (hold(fig + body) + "\n" if fig + body else "") + rest
+        return head + (f"  - {hold(fig + body)}\n" if fig + body else "") + rest
+
+    parts = re.split(r"(?m)^(?=##? )", re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S).rstrip() + "\n")
+    for i, part in enumerate(parts):
+        if part.startswith("## 답안 뼈대"):
+            subs = re.split(r"(?m)^(?=### )", part)
+            k = next((n for n, x in enumerate(subs) if re.match(r"### \d\. 문제점", x)), 0)
+            if k and k + 1 < len(subs) and re.match(r"### \d\. 개선방안", subs[k + 1]):
+                subs[k:k + 2] = [hold(fig_fix(subs[k], subs[k + 1])) + "\n"]
+            parts[i] = "".join(TITLED.sub(block, x) if x.startswith("###") else x for x in subs)
+        elif part.startswith("## 꼭 외울"):
+            def tiles(m: re.Match) -> str:
+                cells = "".join(f"<li><span>{fig_text(a)}</span><b>{fig_text(b)}</b></li>" if a else f"<li><b>{fig_text(b)}</b></li>" for a, b in (fig_label(t) for _, t, _ in fig_items(m[3])))
+                return hold(f'<ul class="fg nm">{cells}</ul>' + "".join(fig_band(x) for x in re.findall(r"<!--구간 (.+?)-->", m[2]))) + "\n"
+            parts[i] = TITLED.sub(tiles, part)
+        elif part.startswith("## 한눈에"):
+            parts[i] = re.sub(r"(?m)^(?![|#<-]).+ → .+$", lambda m: hold(fig_flow(m[0])), part)
+    page = to_html("".join(parts))
+    page = re.sub(r"<ul><li>@@(\d+)@@</li></ul>|<p>@@(\d+)@@</p>", lambda m: figs[int(m[1] or m[2])], page)
+    need("@@" not in page, "도식 자리")
+    return page.replace("</head>", TOPIC_CSS + "</head>", 1)
 
 
 def main() -> None:
@@ -1219,7 +1434,7 @@ def main() -> None:
         "start": to_html(v.read(start_p)), "answer": to_html(v.read(answer_p)), "plan": to_html(v.read(plan_p)),
         "cards": to_html(v.read(cards_p), r"카드 (\d+)\.", "c"),
         "extra": to_html(v.read(extra_p), r"(\d+)\.", "s"),
-        "items": to_html(v.read(items_p)), "exams": to_html(v.read(exams_p)), "sheet": sheet_page(v.read(print_p)),
+        "items": to_html(v.read(items_p)), "exams": to_html(v.read(exams_p), runs=False), "sheet": sheet_page(v.read(print_p)),
         **{f"law{k}": to_html(v.read(p)) for k, p in law_ps.items()},
         # 법령 정리: 장·별표로 가는 목차를 붙인다
         "act": to_html(v.read(v.one("40-법령요약/01_환경영향평가법.md")), CHAPTER, "ch"),
@@ -1243,6 +1458,21 @@ def main() -> None:
             if d:
                 pages[f"check{''.join(d.groups())}"] = to_html(v.read(p))
                 checks.append("-".join(d.groups()))
+    # 200주제 카드와 원장 — 주제마다 한 장씩 늘어난다. 아직 없을 수 있다
+    topics = []
+    for d in sorted((x for x in (v.root / "10-개념").iterdir() if x.is_dir()), key=lambda x: nfc(x.name)):
+        for p in v.glob(f"10-개념/{nfc(d.name)}/*.md"):
+            if m := re.match(TOPIC + "_", nfc(p.name)):
+                text = v.read(p)
+                h = re.search(r"^# (?:N?\d+\. )?(.+)$", text, re.M)
+                need(h and f"topic{m[1]}" not in pages, f"주제 카드 {m[1]}")
+                pages[f"topic{m[1]}"] = topic_page(text)
+                topics.append({"no": m[1], "title": plain(h[1]), "subject": nfc(d.name)})
+    topics.sort(key=lambda t: t["no"])
+    if book := v.glob("10-개념/환평_200주제_원장.md"):
+        pages["topics"] = to_html(v.read(book[0]))
+        lost = set(re.findall(r"eia:open=doc/(topic(?:\d{3}|N\d\d))\b", pages["topics"])) - pages.keys()
+        need(not lost, f"원장이 가리키는 카드 {sorted(lost)}")
     # 파일 번호와 작업 꼬리표("08 …", "— 보강 A 답안카드 (1차 학습본)", "(보강 C)")는 화면에서 뺀다
     laws = {k: re.sub(r"(?: 답안카드)? \(1차 학습본\)$", "", re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1]) for k in law_ps}
     extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
@@ -1309,6 +1539,7 @@ def main() -> None:
         "scoring": parse_scoring(v.read(answer_p)),
         "maps": maps, "items": list(items.values()), "cards": [{"no": n, "title": t} for n, t in cards.items()],
         "episodes": episodes, "checks": checks, "start": start, "extra": [{"no": n, "title": t} for n, t in extra.items()], "laws": laws, "articles": articles,
+        "topics": topics, "topicBook": "topics" in pages,
     }
     found_in = [r for n, p in pages.items() if not NO_FIND.match(n) for r in find_rows(f"doc/{n}", p)]
     for e in episodes:
@@ -1323,7 +1554,7 @@ def main() -> None:
     gaps = sum(bool(r["gap"]) for m in maps for r in m["rows"])
     print(f"완료 {target}\n단계 {len(plan['phases'])} · 주차 {len(weeks)} · 모의·점검 {len(plan['events'])} · 법령 {len(plan['laws'])} · "
           f"실행지 {len(sheet)}일 · 복습 {len(data['reviews'])} · 지도 {len(maps)}장 {sum(len(m['rows']) for m in maps)}행(보강 {gaps}) · "
-          f"100선 {len(items)} · 카드 {len(cards)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 조문 {len(articles)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['audio']) for e in episodes)}")
+          f"100선 {len(items)} · 카드 {len(cards)} · 주제 카드 {len(topics)} · 요약서 {sum(e['summary'] for e in episodes)} · 문서 {len(pages)} · 조문 {len(articles)} · 시작 기준 {len(start['days'])}일 · 음원 {sum(bool(e['audio']) for e in episodes)}")
     if a.upload:
         upload(out, a.env)
 

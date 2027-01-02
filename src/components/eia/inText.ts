@@ -1,12 +1,12 @@
 // 본문 찾기 — 제목에 없는 말도 법령·카드·요약서·기출 본문에서 찾는다. 본문은 찾기를 처음 쓸 때 읽는다.
 import { computed, ref, shallowRef, watch, type Ref } from 'vue';
 import { docUrl, loadFind, type FindRow } from '@/lib/eiaStudy';
+import { escapeRegExp } from '@/lib/utils';
 
 export interface Place { key: string; href: string; head: string; count: number; /** 찾은 말의 앞 · 찾은 말 · 뒤. 제목에만 있으면 없다 */ piece?: [string, string, string] }
 
-const esc = (c: string) => c.replace(/[^\p{L}\p{N}]/gu, '\\$&');
 /** 띄어쓰기가 달라도 찾는다 — '사후조사' 로 '사후 조사' */
-const like = (w: string) => new RegExp([...w].map(esc).join('\\s*'), 'giu');
+const like = (w: string) => new RegExp([...w].map(escapeRegExp).join('\\s*'), 'giu');
 
 export function useInText(words: Ref<string[]>) {
   const rows = shallowRef<FindRow[]>([]); // 읽기만 하는 큰 자료라 칸마다 지켜보지 않는다

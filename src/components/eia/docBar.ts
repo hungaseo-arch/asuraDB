@@ -1,4 +1,5 @@
 // 문서 아래에 늘 보이는 막대 — 목차, 지금 보는 장, 문서 안 찾기, 환평준비로. 인쇄에는 나오지 않는다
+import { escapeRegExp } from '@/lib/utils';
 const BLOCK = 'p,li,td,th,h1,h2,h3,h4,dt,dd,summary,figcaption,blockquote,div,section,a[href^="#"]';
 const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
 
@@ -82,7 +83,7 @@ function findAll(word: string): Range[] {
     text += node.data.replace(/\n/g, ' ');
   }
   // 띄어쓰기와 보이지 않는 이음 글자는 있어도 없어도 같다고 본다
-  const like = new RegExp(chars.map(c => c.replace(/[^\p{L}\p{N}]/gu, '\\$&')).join('[ \\t\\u00a0\\u2060\\u200b]*'), 'giu');
+  const like = new RegExp(chars.map(escapeRegExp).join('[ \\t\\u00a0\\u2060\\u200b]*'), 'giu');
   let i = 0;
   const spot = (pos: number, end: boolean) => {
     while (i + 1 < nodes.length && (end ? nodes[i + 1].from < pos : nodes[i + 1].from <= pos)) i++;

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // 환평준비 문서 한 편을 이 탭 전체에 띄운다. 주소(#/eia-doc?open=…&at=…)는 그대로라 새로고침해도 같은 곳이 열린다.
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import DataState from '@/components/ui/DataState.vue';
 import { addDocBar, appColors } from '@/components/eia/docBar';
 import { LINK } from '@/components/eia/ui';
-import { APP_CHANNEL, docUrl, EiaFileError, fileUrl, isPdf, loadDoc } from '@/lib/eiaStudy';
+import { APP_CHANNEL, docUrl, EiaFileError, loadDoc } from '@/lib/eiaStudy';
 import { readLast } from '@/lib/eiaDraft';
 import { errMsg } from '@/lib/utils';
 
@@ -14,6 +14,11 @@ const ANCHOR = /^[\w가-힣]+$/;
 const route = useRoute();
 const error = ref<string | null>(null);
 const missing = ref(false);
+let cut = false; // 통신이 끊겨 못 열었다
+
+const query = () => new URLSearchParams(location.hash.split('?')[1]);
+/** 주소가 다른 문서나 다른 화면으로 바뀌었다 */
+const left = (name: string) => !location.hash.startsWith('#/eia-doc') || query().get('open') !== name;
 
 function show(html: string, name: string, at: unknown) {
   const colors = appColors();
@@ -86,12 +91,10 @@ function show(html: string, name: string, at: unknown) {
     keep();
   });
   // 다른 문서나 다른 화면의 주소로 바뀌면 앱을 처음부터 다시 연다
-  const query = () => new URLSearchParams(location.hash.split('?')[1]);
-  const left = () => !location.hash.startsWith('#/eia-doc') || query().get('open') !== name;
-  window.addEventListener('hashchange', () => { if (left()) location.reload(); });
+  window.addEventListener('hashchange', () => { if (left(name)) location.reload(); });
   window.addEventListener('popstate', () => {
     clearTimeout(timer);
-    if (left()) { location.reload(); return; }
+    if (left(name)) { location.reload(); return; }
     const q = query();
     const { eiaY, eiaLink } = history.state ?? {};
     if (typeof eiaY !== 'number') { const el = spot(q.get('at')); if (el) go(el); else scrollTo(0, 0); return; }
@@ -133,19 +136,39 @@ function addBar(colors: string, toc: boolean) {
   return bar;
 }
 
+let turn = 0; // 겹쳐 부르거나 화면을 떠나면 앞의 것은 버린다
 async function load() {
+  const mine = ++turn;
   error.value = null;
   missing.value = false;
   try {
-    const { open, at } = route.query;
-    if (isPdf(open)) { location.replace(await fileUrl(`${open}.pdf`)); return; }
-    show(await loadDoc(open), open as string, at);
+    const open = route.query.open as string;
+    const html = await loadDoc(open);
+    // 뒤로 가면 주소가 먼저 바뀌고 화면은 조금 뒤에 바뀐다. 그 사이에도 덮지 않게 주소까지 본다
+    if (mine === turn && !left(open)) show(html, open, route.query.at);
   } catch (e) {
+    if (mine !== turn) return;
     missing.value = e instanceof EiaFileError && e.kind === 'missing';
+    cut = e instanceof EiaFileError && e.kind === 'network';
     error.value = errMsg(e);
   }
 }
-onMounted(load);
+// 인터넷이 돌아오거나 이 탭을 다시 보면 저절로 다시 연다
+function again() {
+  if (error.value && cut && navigator.onLine && !document.hidden) void load();
+}
+// 불러오는 중에 뒤로 가서 다른 문서의 주소가 되면 그 문서를 연다
+watch(() => route.query.open, () => { if (route.name === 'eia-doc') void load(); });
+onMounted(() => {
+  void load();
+  window.addEventListener('online', again);
+  document.addEventListener('visibilitychange', again);
+});
+onUnmounted(() => {
+  turn++;
+  window.removeEventListener('online', again);
+  document.removeEventListener('visibilitychange', again);
+});
 const page = ref<HTMLElement>();
 function retry() {
   page.value?.focus(); // 「다시 시도」가 사라진다

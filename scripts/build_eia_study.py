@@ -36,12 +36,16 @@ def nfc(s: str) -> str:
     return unicodedata.normalize("NFC", s)
 
 
+# 모양만 다른 가운뎃점과 물결표는 하나로 읽는다(법령·기출 원문마다 다르다). 볼트 원본은 그대로 둔다
+SAME = str.maketrans("\u318d\u119e\u2027\uff5e\u301c\u223c", "···~~~")
+
+
 def need(ok: object, msg: str) -> None:
     if not ok:
         sys.exit(f"중단: {msg}")
 
 
-KINDS = {".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8", ".pdf": "application/pdf"}
+KINDS = {".json": "application/json; charset=utf-8", ".html": "text/html; charset=utf-8"}
 
 
 def upload(out: Path, env: Path | None) -> None:
@@ -55,7 +59,7 @@ def upload(out: Path, env: Path | None) -> None:
     base, key = cred("SUPABASE_URL").rstrip("/"), cred("SUPABASE_SERVICE_KEY")
     need(base.startswith("https://") and key, "SUPABASE_URL · SUPABASE_SERVICE_KEY 필요(--env)")
     files = [*sorted((out / "sum").glob("ep??.html")), *sorted((out / "doc").glob("*.html")),
-             *sorted((out / "pdf").glob("*.pdf")), out / "find.json", out / "study.json"]
+             out / "find.json", out / "study.json"]
     for f in files:
         req = urllib.request.Request(
             f"{base}/storage/v1/object/eia-study/{f.relative_to(out).as_posix()}", data=f.read_bytes(), method="POST",
@@ -119,7 +123,7 @@ class Vault:
 
     @staticmethod
     def read(p: Path) -> str:
-        return nfc(p.read_text(encoding="utf-8"))
+        return nfc(p.read_text(encoding="utf-8")).translate(SAME)
 
 
 # ── 계획 ──────────────────────────────────────────────────────────────────
@@ -493,8 +497,8 @@ h2{background:var(--brand);color:var(--page);font-size:1.125rem;line-height:1.45
 h3{color:var(--brand);font-size:1.125rem;line-height:1.45;margin:24px 0 8px}h4,h5{color:var(--brand);font-size:1rem;line-height:1.5;margin:18px 0 6px}h5{font-size:.9375rem}b{color:var(--brand)}mark{background:none;color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}a{color:var(--brand)}
 ul,ol{margin:4px 0 8px;padding-left:22px}li{margin:3px 0}li ul,li ol{margin:2px 0 6px}
 ol:has(>li.n),ul:has(>li.n){display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:.45em;padding-left:4px}
-:has(>li.n)>li:not(.n){grid-column:2}li.n{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
-li.w{list-style:none;text-indent:-1.3em}:has(>li.n)>li.w:not(.n){grid-column:1/-1;padding-left:1.3em}li.w>ul,li.w>ol,li.w a.r{text-indent:0}
+:has(>li.n)>li:not(.n){grid-column:1/-1;margin-left:18px}li.n{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline}
+li.w{list-style:none;text-indent:-1.3em}:has(>li.n)>li.w:not(.n){margin-left:0;padding-left:1.3em}li.w>ul,li.w>ol,li.w a.r{text-indent:0}
 h4.o{display:flex;column-gap:.3em;margin:18px 0 6px;font-size:1.0625rem;line-height:1.5;color:var(--brand)}h4.o span{flex:none;min-width:1.5em}div.o{margin-left:22px}
 :is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n,div.o>ol>li.n{margin-top:8px}
 :is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>.d,:is(ol,ul):has(>li.n>div>:is(ol,ul))>li.n>div>.h,div.o>ol>li.n>.d,div.o>ol>li.n>div>.h{font-size:1rem;font-weight:700}
@@ -503,22 +507,23 @@ blockquote{margin:8px 0;padding:8px 14px;background:var(--soft);border-left:4px 
 th,td{border:1px solid var(--line);padding:6px 9px;vertical-align:baseline;text-align:left;overflow-wrap:break-word}.k{white-space:nowrap}th{background:var(--soft2);color:var(--brand)}
 code{background:var(--soft);padding:1px 4px}pre{background:var(--soft);padding:10px 14px;overflow-x:auto}hr{border:0;border-top:1px solid var(--line);margin:20px 0}
 .src{color:var(--muted);font-size:.75rem}.src a.r{display:inline-block;max-width:100%;min-width:0;padding:0;margin:0;text-align:left;font-weight:400;color:inherit;text-decoration-color:var(--edge)}.src a.r:is(:hover,:focus-visible){color:var(--brand)}
-details>summary{padding:11px 14px;border:1px solid var(--card-line);border-radius:8px;cursor:pointer;font-weight:700;color:var(--brand)}summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+details{margin:14px 0 18px}details>summary{padding:11px 14px;border:1px solid var(--card-line);border-radius:8px;cursor:pointer;font-weight:700;color:var(--brand)}summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 :is(.t,pre):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .ask{margin:12px 0 14px;padding:11px 15px;border:1px solid var(--edge);border-radius:8px;background:var(--soft)}.ask b{display:block;font-size:.75rem}.ask p{margin:2px 0 0;font-weight:600}.ask .src{font-weight:400}
-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 8px}
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0 18px}
 nav a{display:block;padding:11px 13px;border:1px solid var(--card-line);border-radius:8px;background:var(--page);text-decoration:none;font-size:.875rem;line-height:1.5;color:var(--ink);break-inside:avoid}
 nav a:hover{background:var(--soft);border-color:var(--brand)}nav a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 nav i{display:block;font-style:normal;font-size:.75rem;font-weight:700;color:var(--label)}nav b{display:block}nav small{display:block;margin-top:3px;font-size:.75rem;color:var(--muted)}
 a.r{display:inline-block;padding:2px 5px;margin-inline:-5px;border-radius:4px;font-weight:600;text-underline-offset:3px}a.r:hover,a.r:focus-visible{background:var(--hover)}
 li.n>div>a.r:first-child{display:inline;margin-left:-5px}
-@media(max-width:640px),(pointer:coarse){.src+.comma{display:none}a.r{min-width:44px;padding:11px 7px;margin:-8px -7px;text-align:center}td a.r:not(:only-child){margin-inline:0}li.n>div>a.r:first-child{margin-left:-7px}td>a.r,li.n>div>a.r:first-child,a.solo{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}li.n>div>a.r:first-child,a.solo{justify-content:flex-start}li.n:has(>div>a.r:first-child){align-items:baseline}.src{display:block;margin:-8px 0 -4px}.src a.r{display:inline-block;padding:13px 4px;margin:0 -2px}}
-.rs{display:inline-flex;flex-wrap:wrap;align-items:center}.rs a.r{min-width:24px;margin:0;text-align:center}
-@media(max-width:640px),(pointer:coarse){td a.r,.rs a.r{margin-block:0}.rs a.r{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}}
+@media(max-width:640px),(pointer:coarse){a.r{min-width:44px;padding:11px 7px;margin:-8px -7px;text-align:center}td a.r:not(:only-child){margin-inline:0}li.n>div>a.r:first-child{margin-left:-7px}td>a.r,li.n>div>a.r:first-child,a.solo{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}li.n>div>a.r:first-child,a.solo{justify-content:flex-start}li.n:has(>div>a.r:first-child){align-items:baseline}.src.end{display:block;margin:-8px 0 -4px}.src a.r{display:inline-block;padding:3px 4px;margin:0 -2px}.src.end a.r{padding-block:13px}}
+.rs a.r{padding-inline:3px;margin:0}blockquote+.t{margin-top:16px}
+@media(max-width:640px),(pointer:coarse){a.r.d1{margin-inline:-17px}a.r.d2{margin-inline:-12px}td a.solo,.rs a.r{margin-block:0}td a.r,.rs a.r{margin-inline:0}.rs{margin-inline:-12px}.rs a.r{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}}
 @media screen{@supports(overflow-anchor:auto){.part{display:flow-root;content-visibility:auto;contain-intrinsic-size:auto calc(var(--n)*.63px);margin-inline:-12px;padding-inline:12px}@media(max-width:640px){.part{contain-intrinsic-size:auto calc(var(--n)*1.2px)}}}}
+@media(max-width:640px){table.st{display:grid;grid-template-columns:auto auto minmax(0,1fr);min-width:0!important;border:1px solid var(--line)}.st :is(thead,tbody,tr){display:grid;grid-column:1/-1;grid-template-columns:subgrid}.st :is(th,td){border:0}.st :is(th,td):last-child{grid-column:1/-1;padding-top:0}.st tbody tr{border-top:1px solid var(--line)}.st td:not(:last-child){color:var(--brand);font-weight:600}}
 @media(max-width:640px){div.o{margin-left:10px}body{margin:0;padding:18px 16px}nav{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:8px}nav a{padding:11px}}
-@page{margin:12mm}
-@media print{#toc,#articles{display:none}html{background:var(--page)}body{margin:0;padding:0;box-shadow:none;max-width:none}}
+@page{size:A4;margin:12mm}
+@media print{#toc,#articles{display:none}html{background:var(--page)}body{margin:0;padding:0;box-shadow:none;max-width:none}h1,h2,h3,h4,h5{break-after:avoid}blockquote,tr,.ask{break-inside:avoid}}
 """
 
 
@@ -526,6 +531,7 @@ def inline(s: str) -> str:
     s = html.escape(s, quote=False)
     s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
     s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"(?<![\w\]])\[([ x])\](?![(\[])", lambda m: f'<span role="img" aria-label="{"완료" if m[1] == "x" else "아직"}">{"☑" if m[1] == "x" else "☐"}</span>', s)
     s = re.sub(r"==(.+?)==", r"<mark>\1</mark>", s.replace("==노란 강조==", "==밑줄 강조=="))  # 화면의 강조는 밑줄(DOC_CSS)
     s = re.sub(r"\[\[[^\]|]+\|([^\]]+)\]\]", r"\1", s)
     s = re.sub(r"\[\[([^\]]+)\]\]", lambda m: m[1].split("/")[-1], s)
@@ -538,12 +544,12 @@ def inline(s: str) -> str:
 NUMBERED = re.compile(
     r"\**(?:[①-⑳㉑-㉟⑴-⒇]"  # ①
     r"|(?:\((?:\d{1,2}|[가-하])\)|\d{1,2}(?:-[가-하\d])?[.)]|[가-하][.)]|[A-Z][.)])\s+(?!\d+\.)"  # 1. 1) (1) 2-가) 가. A.
-    r"|(?:제\d+[조항호](?:의\d+)?|\d{1,3}호(?:의\d+)?|[가-하]목)(?:제\d+[항호](?:의\d+)?|[·~]?[가-하]목)*(?=[\s(]|$))"  # 제9조제1항 · 1호 · 가목
+    r"|(?:제\d+[조항호](?:의\d+)?|\d{1,3}(?:의\d+)?호(?:의\d+)?|[가나다라마바사아자차카타파하]목)(?:제\d+[항호](?:의\d+)?|[·~]?[가나다라마바사아자차카타파하]목)*(?=[\s(]|$))"  # 제9조제1항 · 1호 · 가목
 )
 
 
 # 그중 번호를 따로 한 칸에 두고 글을 내어쓰는 것. 조문(제9조제1항 …)은 번호가 아니라 글의 일부라서 뺀다
-MARKER = re.compile(r"(\**)((?:[①-⑳㉑-㉟⑴-⒇]'?|\((?:\d{1,2}|[가-하])\)|\d{1,3}(?:-[가-하\d])?[.)]|[가-하A-Z][.)]|제?\d{1,3}호(?:의\d+)?(?=\s))(?:\s+:(?=\s))?)\s*(.+)")
+MARKER = re.compile(r"(\**)((?:[①-⑳㉑-㉟⑴-⒇]'?|\((?:\d{1,2}|[가-하])\)|\d{1,3}(?:-[가-하\d])?[.)]|[가-하A-Z][.)]|제?\d{1,3}(?:의\d+)?호(?:의\d+)?(?=\s)|[가-하]목(?=\s)))(?:\s+:(?=\s))?\s*(.+)")
 
 
 # 개요 번호: 'Ⅰ. 제목' 은 아래 내용을 한 단계 들이고, '1. 제목 : …' 은 제목까지만 굵게 한다(굵기는 하위 항목이 있는 목록에만, DOC_CSS)
@@ -554,17 +560,42 @@ HEAD = re.compile(r"([^*`\[:→]{1,30}?)((?: :| →)(?: .*)?)")
 NAV = r"((?:카드 )?\d+(?=\.)|제\d+장(?:의\d+)?|\[별표 [\d의]+\])\.? *(.+)"
 
 
-# 글이 긴 칸 안의 날짜(2000-01-01~01-03)는 붙임표에서 줄을 바꾸지 않는다
-DATE = re.compile(r"(?<![\w/-])(?:\d{4}-)?\d\d-\d\d(?![\w/-])")
-KEEP = r'<span class="k">\g<0></span>'
+# 날짜(2000-01-01~01-03)와 고시 번호(제2000-10호)는 붙임표에서, 가운뎃점으로 이은 말은 가운뎃점 앞에서 줄을 바꾸지 않는다
+DATE = re.compile(r"(?<![\w/-])(?:(?:\d{4}-)?\d\d-\d\d(?![\w/-])|제\d{4}-\d+호)")
+UNIT = re.compile(r"(?<=[\d만천억]) (?=(?:세?제곱)?(?:킬로|센티)?미터|킬로와트|퍼센트|데시벨|톤|[㎡㎥㎞]|(?:k?m[²³]?|ha|dB|[kM]W|ppm)(?![A-Za-z]))")  # 숫자와 단위는 붙여 둔다
+DOTS = re.compile(r"(?=[^\s·]*·)[^\s\u2060]{12,}")
 
 
-def columns(head: list[str], rows: list[list[str]]) -> tuple[list[str], int]:
+def line_breaks(page: str) -> str:
+    """본문 글의 줄바꿈 자리를 정한다. 링크를 모두 단 뒤에 부른다."""
+    head, body = page.split("<main>", 1)
+    out, skip = [], ""
+    for part in re.split(r"(<[^>]+>)", body):
+        tag = re.match(r"<(/?)(\w+)", part)
+        if tag:
+            skip = "" if tag[1] and tag[2] == skip else skip or (tag[2] if not tag[1] and tag[2] in ("nav", "pre") else "")
+        elif not skip:
+            part = UNIT.sub("\u00a0", part.replace(" · ", "\u00a0· "))
+            part = DATE.sub(r'<span class="k">\g<0></span>', DOTS.sub(lambda m: re.sub(r"·(?=[^·])", "·<wbr>", m[0]), part))
+            part = re.sub(r"(?<=[^\s>])·", "\u2060·", part)
+        out.append(part)
+    body = "".join(out)
+    body = re.sub(r'<a class="r("[^>]*>)(\d{1,2})</a>', lambda m: f'<a class="r d{len(m[2])}{m[1]}{m[2]}</a>', body)     # 폰에서 짧은 번호 둘레가 벌어지지 않게
+    body = re.sub(r'\((<span class="rs">)?(<a class="r d\d"[^>]*>\d+</a>)', r'\1<span class="k">(\2</span>', body)   # 여는 괄호는 번호와 붙인다
+    return head + "<main>" + body
+
+
+def columns(head: list[str], rows: list[list[str]]) -> tuple[list[str], str]:
     """표 칸의 표시: 날짜·구분처럼 짧은 칸은 줄을 바꾸지 않고, 칸이 많으면 좁은 화면에서 옆으로 밀어 보게 한다."""
     need(all(len(r) == len(head) for r in rows), f"표 칸 수 ({head[0]})")
     size = [max(len(plain(c)) for c in col) for col in zip(head, *rows)]
     room = 110 if len(head) > 4 else 80
-    return [' class="k"' if n <= 10 else "" for n in size], sum(min(n * 14 + 20, 160 if n <= 10 else room) for n in size)
+    width = sum(min(n * 14 + 20, 160 if n <= 10 else room) for n in size)
+    short = [n <= 10 for n in size]
+    short[-1] = size[-1] <= (14 if len(head) > 4 else 10)
+    # 본문 너비(792px)를 조금 넘는 표는 본문에 맞춘다. 네 칸 가운데 마지막만 긴 표는 좁은 화면에서 그 칸을 아래에 편다(DOC_CSS 의 .st)
+    stack = ' class="st"' if len(head) == 4 and size[-1] > 100 and max(size[:-1]) < 60 else ""
+    return [' class="k"' if k else "" for k in short], f'{stack} style="min-width:{width if width > 860 else min(width, 790)}px"'
 
 
 def nav_card(href: str, label: str) -> str:
@@ -574,7 +605,94 @@ def nav_card(href: str, label: str) -> str:
     name = name.replace("·", "&#8288;·")  # 가운뎃점이 줄 맨 앞에 오지 않게
     m = re.fullmatch(r"(.+?)(?:\(([^()]+)\)| — (.+))", name)
     sub = f"<small>{m[2] or m[3]}</small>" if m else ""
-    return f'<a href="{href}">{f"<i>{no}</i>" if no else ""}<b>{m[1] if m else name}</b>{sub}</a>'
+    main = re.sub(r"\([^()]*\)", r'<span style="display:inline-block">\g<0></span>', m[1] if m else name)  # 닫는 괄호가 홀로 내려가지 않게
+    return f'<a href="{href}">{f"<i>{no}</i>" if no else ""}<b>{main}</b>{sub}</a>'
+
+
+# 화면 사본의 글 다듬기: 콜론은 ' : ' 로, 파일 경로·작업 꼬리표는 읽는 이름으로. 볼트 원본은 그대로 둔다
+# 영문 뒤의 콜론(SDGs: Sustainable …)은 기출·법령 원문이라 두고, 시각(0:30)과 주소는 뒤가 빈칸이 아니라 걸리지 않는다
+COLON = re.compile(r"(?<=[가-힣\d)\]」}%*>])((?:</\w+>)*):(\**(?:</\w+>)*) (?=\S)")
+EP = r"(ep\d\d(?:~ep\d\d)?)(?:\.md)?"
+LAWCARD = {"A": "협의업무 처리규정 답안카드", "B": "전략환경영향평가 답안카드", "C": "시행령 별표 1·2·3 핵심 카드", "C2": "시행령 별표 4 소규모 환경영향평가 대상 카드"}
+READ = [(re.compile(a), b) for a, b in (
+    (r"VERIFY 표\(`60-대본/_verify/?`\)", "대본 검증표"), (r"VERIFY 표(?!준)", "검증표"),
+    (rf"`?60-대본/_verify/{EP}`?", r"검증표 \1"), (r"`?60-대본/_verify/?`?", "대본 검증표"), (rf"`?60-대본/{EP}`?", r"대본 \1"),
+    (r"`?04-ETC/[^`\n]*?/기출문제_평가사`?", "기출문제 폴더"), (r"`?_첨부/eia-100-outline_초안\.md`?", "100선 개요"),
+    (r"`?eia-assessor-written-exam-100-(\d{4}-\d\d-\d\d)\.html`?", r"\1판"),
+    (r"`?(?:10-개념/)?_old/100선_목차\.md`?", "100선 목차 2026-12-13 보정 전 판"), (r"`?(?:10-개념/)?_old/100선_목차_(\d{4})(\d\d)(\d\d)_기출대조전\.md`?", r"100선 목차 \1-\2-\3 기출 대조 전 판"),
+    (r"`?(?:40-법령요약/)?\d\d_[^`\s|\]]*_보강([A-Z]\d?)_\d{8}(?:\.md)?`?", lambda m: LAWCARD[m[1]]),
+    (r"(?<!\d)06 협의업무 처리규정 카드|(?<!\d)06 카드(?= \d+항)", "협의업무 처리규정 답안카드"), (r"(?<!\d)07 카드(?= \d+항)", "전략환경영향평가 답안카드"),
+    (r"\[백업 (?=\d)", "[이전판 "), (r"`\[백업 n\]`", "`[이전판 n]`"), (r"백업본", "이전판"), (r"백업(?= (?:\d|집계|하천기본계획|빈출표|기재값|실무 빈출))", "이전판"), (r"지시서의 (?=\")", "처음 기준인 "), (r"vault 문서", "노트"),
+    (r"Codex 독립 검증", "독립 검증"), (r"이 파일을 학습 일정 정본으로 사용한다", "이 계획이 학습 일정의 기준이다"),
+    (r"(?:\[\[(?:30-답안틀/)?)?환평_첫주실행지_60분판_\d{8}(?:\|[^\]\n]*)?(?:\]\])?(?: 60분판 실행지)?", "60분판_첫주실행지"), (r"\(목차 (?=`?(?:\[\[)?(?:10-개념/)?100선_목차)", "("), (r"환평_학습계획_v4_재검토_\d{8}", "학습계획 재검토 기록"),
+    (r"(제1~28회_기출_빈도분석)_\d{8}", r"\1"), (r"환평_5개공백_보강·자료재구축계획", "5개 공백 보강·자료 재구축 계획"),
+    (r"환평_주간진도관리_운영기준", "주간진도관리 운영기준"), (r"`\d\d-[가-힣]+/([^`/]+)\.md`", r"\1"), (r"(?<![\w/\[])40-법령요약(?![\w/])", "법령 요약"),
+    (r" \[수집 완전\]", ""), (r"(?<![\w$\\}])\{([SAB])\}(?!\{)(?:등급)?", r"\1등급"),
+    (r"(?m)(?<![가-힣])(정|국|실|제)-([단논]) (?:/|\|(?!.*\|$)) (?=\d+점)", lambda m: f"{SUBJECT[m[1]]}{'단답' if m[2] == '단' else '논술'} · "),
+    (r"(?m)^(# )(?:\d\d )?(.+?) — 보강 [A-Z]\d? (?=답안카드)", r"\1\2 "), (r"(?m)^(# )(?:\d\d )?(.+?)(?: \(보강 [A-Z](?:-?\d)?\)| v[\d.]+ \(S/A/B[^)]*\))$", r"\1\2"),
+)]
+
+
+# 바꾼 이름 뒤의 조사(을/를 …)를 새 이름의 받침에 맞춘다. 숫자는 읽는 소리로 본다
+JOSA = re.compile(r"(으로|은|는|이|가|을|를|과|와|로)(?![가-힣])")
+PAIRS = {"은": "은는", "는": "은는", "이": "이가", "가": "이가", "을": "을를", "를": "을를", "과": "과와", "와": "과와"}
+TAIL = {"0": 21, "1": 8, "3": 16, "6": 1, "7": 8, "8": 8}
+
+
+def swap(rx: re.Pattern, to, text: str) -> str:
+    out, at = [], 0
+    for m in rx.finditer(text):
+        new = to(m) if callable(to) else m.expand(to)
+        out += [text[at:m.start()], new]
+        at = m.end()
+        j = JOSA.match(text, at)
+        last = new[-1:]
+        if j and re.match(r"[가-힣\d]", last):
+            tail = TAIL.get(last, 0) if last.isdigit() else (ord(last) - 0xAC00) % 28
+            out.append(("로" if tail in (0, 8) else "으로") if j[1] in ("로", "으로") else PAIRS[j[1]][0 if tail else 1])
+            at = j.end()
+    return "".join(out) + text[at:]
+
+
+# 글이 아닌 곳(코드 묶음·링크 주소·꾸밈)은 다듬지 않는다
+RAW = r"(?s:```.*?```)|\]\([^)\s]*\)|(?s:<style\b.*?</style>)"
+
+
+def table_marks(text: str) -> str:
+    """별표: 제목이 이미 '제11호' 이면 항목의 '11. 가. :' 은 '가.' 로. 시행령: 잇달아 나오는 '18호 가목 :' 은 '18호' 아래 목으로.
+    비고의 '1 :' 은 '1.' 로, '개정 : <신설 …>' 은 '신설 : …' 로. 절차: '[전략] ① …' 은 '전략' 아래 번호로 묶는다."""
+    out, no, ho, flow = [], "", "", None
+    text = re.sub(r"(?m)^- 개정 : <(개정|신설) ([^<>]+)>$", r"- \1 : \2", text)
+    text = re.sub(r"(?m)^- (\d) : (?=\S)", r"- \1. ", text)
+    text = re.sub(r"(?m)^( *- )([①-⑳㉑-㉟] .+\]) (?=[①-⑳㉑-㉟] )", r"\1\2\n\1", text)
+    for line in text.split("\n"):
+        if hit := re.match(r"( *)- \[([^\]]+)\] (?=[①-⑳㉑-㉟] )", line):
+            flow = hit[1]
+            out.append(f"{flow}- {hit[2]}")
+            line = f"{flow}- {line[hit.end():]}"
+        if flow is not None and re.match(rf"{flow}- [①-⑳㉑-㉟] ", line):
+            out.append("  " + line)
+            continue
+        flow = None
+        if line.startswith("#"):
+            hit = re.match(r"#+ 제(\d+(?:의\d+)?)호 ", line)
+            no = hit[1] if hit else ""
+        if no:
+            line = re.sub(rf"^( *- ){no}\. ([가-하]\.) : ", r"\1\2 ", line)
+        hit = re.match(r"( *)- (\d+호) ([가-힣]목(?: :)? .+)", line)
+        if hit and hit[2] != ho:
+            out.append(f"{hit[1]}- {hit[2]} 각 목")
+        ho = hit[2] if hit else ""
+        out.append(f"{hit[1]}  - {hit[3]}" if hit else line)
+    return "\n".join(out)
+
+
+def tidy(text: str) -> str:
+    parts = re.split(f"({RAW})", text)
+    for i in range(0, len(parts), 2):
+        for rx, to in READ:
+            parts[i] = swap(rx, to, parts[i])
+    return re.sub(rf"({RAW}|`[^`\n]+`)|{COLON.pattern}", lambda m: m[1] or f"{m[2]} :{m[3]} ", "".join(parts))
 
 
 def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
@@ -582,6 +700,7 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
 
     anchor 는 제목(##)에서 번호를 잡는 정규식이고, 그 제목에 id=prefix+번호 를 단다(없으면 차례대로 h1, h2 …).
     제목이 셋 이상이면 맨 앞에 목차를 붙인다."""
+    text = table_marks(tidy(text))
     text = re.sub(r"\A---\n.*?\n---\n|<!--.*?-->|^\|\s*$", "", text, flags=re.S | re.M)
     body: list[str] = []
     links: list[str] = []
@@ -617,10 +736,10 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
             close()
             t = tables("\n".join(tbl))
             need(len(t) == 1, f"표 형식 ({tbl[0][:40]})")
-            css, width = columns(t[0]["head"], t[0]["rows"])
-            rows = "".join("<tr>" + "".join(f"<td{k}>{inline(c) if k else DATE.sub(KEEP, inline(c))}</td>" for c, k in zip(r, css)) + "</tr>" for r in t[0]["rows"])
+            css, attr = columns(t[0]["head"], t[0]["rows"])
+            rows = "".join("<tr>" + "".join(f"<td{k}>{inline(c)}</td>" for c, k in zip(r, css)) + "</tr>" for r in t[0]["rows"])
             name = html.escape("·".join(plain(c) for c in t[0]["head"][:3] if plain(c)))
-            body.append(f'<div class="t" data-region="표 {sum(x.startswith('<div class="t"') for x in body) + 1} : {name}"><table style="min-width:{width}px"><thead><tr>' + "".join(f"<th{k}>{inline(c)}</th>" for c, k in zip(t[0]["head"], css))
+            body.append(f'<div class="t" data-region="표 {sum(x.startswith('<div class="t"') for x in body) + 1} : {name}"><table{attr}><thead><tr>' + "".join(f"<th{k}>{inline(c)}</th>" for c, k in zip(t[0]["head"], css))
                         + f"</tr></thead><tbody>{rows}</tbody></table></div>")
             tbl = []
         li = re.match(r"( *)([-*]|\d+[.)]) (.+)", line)
@@ -645,7 +764,7 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
                 body.append(f"<{kind}>")
                 stack.append((depth, kind))
             # 번호가 있으면 글머리표를 빼고 그 자리에 번호를 둔다(번호와 글머리표 중 하나만)
-            item = li[3] if li[2] in "-*" else f"{li[2]} {li[3]}"
+            item = li[3].removeprefix("※ ") if li[2] in "-*" else f"{li[2]} {li[3]}"
             m = MARKER.fullmatch(item) if li[2] not in "-*" or NUMBERED.match(item) else None
             if m:
                 no, rest = f"<b>{m[2]}</b>" if m[1] else m[2], inline(m[1] + m[3])
@@ -654,7 +773,7 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
                 head = HEAD.fullmatch(m[3]) if top and not m[1] else None
                 if head:
                     rest = f'<span class="h">{inline(head[1])}</span>{inline(head[2])}'
-                elif top and re.match(rf" {{{depth + 1},}}([-*]|\d+[.)]) ", lines[i + 1]):
+                elif top and len(m[3]) <= 80 and re.match(rf" {{{depth + 1},}}([-*]|\d+[.)]) ", lines[i + 1]):
                     rest = f'<span class="h">{rest}</span>'
                 body.append(f'<li class="n"><span{mark}>{no}</span><div>{rest}')
             else:
@@ -678,7 +797,8 @@ def to_html(text: str, anchor: str | None = None, prefix: str = "") -> str:
             code = []
         elif line.startswith(">"):
             leave()
-            body.append(f"<blockquote>{inline(line[1:].strip())}</blockquote>")
+            if line[1:].strip():
+                body.append(f"<blockquote>{inline(line[1:].strip())}</blockquote>")
         elif re.fullmatch(r"-{3,}", line):
             leave()
             body.append("<hr>")
@@ -764,8 +884,11 @@ def cite_articles(page: str, lines: dict[str, list]) -> str:
         return '<span class="src">' + " ".join(refs) + "</span>"
     page = CITE.sub(one, page)
     page = re.sub(r'(?<=</a>)</span>\s*<span class="src">', " ", page)                       # 잇달아 나온 근거는 한 묶음으로
+    page = re.sub(r'(<a class="r"[^>]*>[^<]*</a>)(?: \1)+', r"\1", page)                       # 같은 조문이 되풀이되면 한 번만
     page = re.sub(r'\s*(<span class="src">(?:(?!</span>).)*</span>)([.)])', r"\2 \1", page)   # 마침표·닫는 괄호는 근거 앞 글에 붙인다
-    return re.sub(r'(<span class="src">(?:(?!</span>).)*</span>),', r'\1<span class="comma">,</span>', page)   # 폰은 근거가 한 줄을 차지해 쉼표를 숨긴다
+    # 항목에 근거가 하나뿐이고 맨 끝이면 end: 폰에서 그것만 아랫줄에 따로 둔다. 글 사이의 근거는 이어서 읽힌다
+    parts = re.split(r"(</?(?:li|p|t[dh]|div|[uo]l|h\d|blockquote)\b[^>]*>)", page)
+    return "".join(x.replace('class="src"', 'class="src end"') if x.count('class="src"') == 1 and x.rstrip().endswith("</a></span>") else x for x in parts)
 
 
 # 실행지의 문제 번호와 표시를 탭(EiaToday·useEiaDay)과 같은 말로
@@ -794,12 +917,12 @@ h2{flex-wrap:wrap;gap:2px 8px}
 :is(.ln-arr,.rc-arr,.pi-arr,.nm-arr){flex:none;flex-direction:row;justify-content:center;gap:10px;min-height:22px;padding:3px 0}.ln-arr span{margin:0}
 :is(.ln-arr,.rc-arr,.pi-arr,.nm-arr) i,i.cg-r{transform:rotate(90deg)}i.cg-r{align-self:center;margin:3px 0}
 .ln-band,.tl-band{display:block;padding:0}
-.tr-stem{display:none}.tr-kids{margin-top:6px}.tr-k{flex-wrap:wrap}.tr-k small.g{margin-left:0}
+.tr-stem{display:none}.tr-kids{margin-top:6px;padding-left:0}.tr-k:before,.tr-k:after{display:none}.tr-k{flex-wrap:wrap}.tr-k small.g{margin-left:0}
 .rt-band{margin:6px 0 0}.rt-tk{flex:none;flex-direction:row;height:22px}.rt-tk i{height:2px;width:auto}.rt-tk b{padding:0 6px}.rt-g{align-self:flex-start;padding:4px 0 0}
 .sz-road{border-left:0;border-top:1px dashed var(--edge);padding:8px 0 0}.ly-g{padding:0 9px 5px}.fm-it{padding:5px 0 3px}.eq-l{text-align:left}
 .tl{display:block;border-left:3px solid var(--edge);margin-left:6px;padding-left:18px}
 .tl-seg,.tl-pt{align-items:flex-start;text-align:left;padding:5px 0;position:relative}.tl-seg .bar{display:none}.tl-pt i{position:absolute;left:-27px;top:8px;margin:0}.tl-pt b{white-space:normal}
-.hx-line{display:none}.hx{border-left:3px solid var(--edge);margin-left:6px;padding-left:18px}.hx-n{align-items:flex-start;text-align:left;padding:5px 0}.hx-n>i{position:absolute;left:-26px;top:9px;margin:0}
+.hx-line{display:none}.hx{border-left:3px solid var(--edge);margin-left:6px;padding-left:18px}.hx-n{align-items:flex-start;text-align:left;padding:5px 0}.hx-n>i{position:absolute;left:-26px;top:9px;margin:0}.hx-n.cur{margin-left:-8px;padding-left:8px}.hx-n.cur>i{left:-19px}
 .br-lg,.br-note{padding-left:0;flex-wrap:wrap;white-space:normal}.br-row,.gt-row{flex-wrap:wrap}.br-n,.gt-n{flex:0 0 100%;text-align:left;padding:4px 0 1px}.br-g{flex:0 0 22%;white-space:normal}.br-a.nar{position:relative;margin-right:calc(var(--c)*.62em + 10px)}.br-a.nar span{position:absolute;left:100%;padding:0 0 0 6px;color:var(--brand)}:is(.br-ax .br-n,.gt-ax .gt-n){display:none}
 .gt-tr{margin-right:5.5em}.gt-ax .gt-tr{height:46px}.gt-ax span.c{white-space:nowrap}.br-ax .br-tr{height:1.7em}.br-ax .br-tr span[style^="left:0"]{transform:none}.gt-ax em[style^="left:0"]{transform:none}.gt-tr:has(>.gt-fl){height:auto;padding-top:20px}:is(.gt-fl,.gt-pt,.gt-pl){position:static;display:block;width:auto!important;height:auto;border:0;background:none;text-align:left;white-space:normal;font-size:max(calc(7.8*var(--pt,1pt)),var(--min,0px));line-height:1.5;font-weight:700;color:var(--eia)}:is(.gt-pt,.gt-pl){display:inline}.gt-pl br{display:none}
 @media(max-width:360px){.gt-ax em.y:nth-of-type(3){display:none}}.sc-tr{flex-direction:column}.sc-s{flex:none!important;text-align:left}.sc-ax{height:auto}.sc-ax span{display:none}.sc-ax em{position:static;transform:none;white-space:normal}.sc{margin-bottom:8px}
@@ -811,8 +934,9 @@ table.cmp td[data-h]{border-top:1px solid var(--line)}table.cmp td[data-h]:befor
 table.cmp td.s:before{color:var(--sea)}table.cmp td.h:before{color:var(--eia)}table.cmp td.m:before{color:var(--small)}
 .nb-i span{width:1.7em;height:1.7em}.aq-c{overflow-wrap:normal;word-break:keep-all}section{container-type:inline-size}
 .rc-nt span{display:inline-block}
-@container (max-width:20rem){.br-a.nar{margin-right:calc(var(--c)*.85em + 14px)}.br-ax{display:none}.br-g{flex-basis:100%;box-sizing:border-box;padding-left:0}.br-tr{flex:0 0 100%}.br-tr span{white-space:nowrap}.br-a{justify-content:flex-start;padding-left:4px;box-sizing:border-box}.br-a.nar{padding-left:0}.aq-r{flex-wrap:wrap}.aq-n,.aq-hd .aq-n{flex:0 0 100%;box-sizing:border-box;text-align:left;padding:4px 6px 2px}}
-@container (max-width:14rem){.aq-c{padding:3px 1px}.aq-c span{padding:1px 0;letter-spacing:-.06em}.mf-lg{flex-direction:column;align-items:flex-start;gap:4px}.mf-lg-n{margin-left:0}.rc-it>.rc-c{flex:0 0 100%;box-sizing:border-box}.st-r{flex-wrap:wrap}.st-c{flex:0 0 100%;padding-left:0}.br-a,.br-x{height:1.6rem}.br-n,.gt-n{overflow-wrap:anywhere}.aq-hd .aq-c{font-size:.7rem}.gt-ax,.sc-ax{display:none}.gt-tr{height:auto;padding-top:20px}:is(.gt-l,.gt-pl){position:static;display:block;white-space:normal}.nb-g{grid-template-columns:minmax(0,1fr)!important}.aq-u{flex:0 0 100%;justify-content:flex-start;padding:0 6px 4px}.br-n b,.gt-n b{white-space:normal;overflow-wrap:anywhere}.br-tr{height:auto;flex-wrap:wrap}.br-tr em{margin-left:0;flex:0 0 100%}}
+@container (max-width:26rem){.aq-r{flex-wrap:wrap}.aq-n,.aq-hd .aq-n{flex:1 1 calc(100% - 9em);box-sizing:border-box;text-align:left;padding:4px 6px 2px}.aq-u{flex:0 0 9em;justify-content:flex-end;box-sizing:border-box;padding-right:6px;white-space:nowrap}.aq-hd .aq-u{padding-right:6px}.aq-c{order:1;flex:1 1 11%}.mf-lg{flex-direction:column;align-items:flex-start;gap:4px}.mf-lg-n{margin-left:0}.rc-it>.rc-c{flex:1 1 44%;box-sizing:border-box}}
+@container (max-width:20rem){.br-a.nar{margin-right:calc(var(--c)*.66em + 10px)}.br-ax{display:none}.br-g{flex-basis:100%;box-sizing:border-box;padding-left:0}.br-tr{flex:0 0 calc(100% - 56px)}.br-tr span{white-space:nowrap}.br-a{justify-content:flex-start;padding-left:4px;box-sizing:border-box}.br-a.nar{padding-left:0}}
+@container (max-width:14rem){.aq-c{padding:3px 1px}.aq-c span{padding:1px 0;letter-spacing:-.06em}.rc-it>.rc-c{flex:0 0 100%}.st-r{flex-wrap:wrap}.st-c{flex:0 0 100%;padding-left:0}.br-a,.br-x{height:1.6rem}.br-n,.gt-n{overflow-wrap:anywhere}.aq-hd .aq-c{font-size:.7rem}.gt-ax,.sc-ax{display:none}.gt-tr{height:auto;padding-top:20px}:is(.gt-l,.gt-pl){position:static;display:block;white-space:normal}.nb-g{grid-template-columns:minmax(0,1fr)!important}.aq-u{flex:0 0 100%;justify-content:flex-start;padding:0 6px 4px}.br-n b,.gt-n b{white-space:normal;overflow-wrap:anywhere}.br-tr{height:auto;flex-basis:100%;margin-right:0;flex-wrap:wrap}.br-tr em{margin-left:0;flex:0 0 100%}}
 """
 
 
@@ -834,12 +958,20 @@ def readable_page(page: str, scale: float, phone: str = "") -> str:
     page = re.sub(r"(?<=\d의\d)·(?=\d)", "·<wbr>", page)
     page = re.sub(r"(<p class=\"?sub\"?>)(.*?)(?=</p>)", lambda m: m[1] + re.sub(r"(?<=\d)·(?=\d)", "·<wbr>", m[2]), page, flags=re.S)
     # 폰에서 수치가 막대보다 길어지는 짧은 막대 → 수치를 막대 오른쪽에 둔다
-    page = re.sub(r'class=br-a style="width:([\d.]+)%"><span>([^<]*)', lambda m: f'class="br-a nar" style="width:{m[1]}%;--c:{len(m[2])}"><span>{m[2]}' if float(m[1]) < 38 else m[0], page)
+    page = re.sub(r'class=br-a style="width:([\d.]+)%"><span>([^<]*)', lambda m: f'class="br-a nar" style="width:{m[1]}%;--c:{math.ceil(sum(.5 if c in ',. ' else 1.6 if c >= '가' else 1 for c in m[2]))}"><span>{m[2]}' if float(m[1]) < 38 else m[0], page)
+    page = re.sub(r'class="br-a nar"( style="width:([\d.]+)%;--c:(\d+)")', lambda m: f'class="br-a nar nab"{m[1]}' if float(m[2]) * 3.6 < int(m[3]) * 8 + 10 else m[0], page)   # 넓은 화면에서도 모자라는 막대
     page = re.sub(r"</div>(<span class=gt-pl[^>]*>[^<]*)<br>", r" </div>\1 <br>", page)   # 폰에서 한 줄로 이을 때 띄어쓰기
     return page.replace("</head>", "<style>%s@media screen{:is(.ln-arr,.rc-arr,.nm-arr,.pi-arr) i,i.cg-r,.br-a,.br-x,.sz-b,.st-b,.st-ax i,.tl-pt i{forced-color-adjust:none}html{--pt:.08333rem;--min:%.4frem}:where(small){font-size:max(.83em,var(--min))}"
                         ".gt-fl{letter-spacing:-.04em}html{background:var(--soft)}body{box-sizing:border-box;max-width:860px;margin:24px auto;padding:28px 34px;background:var(--page);box-shadow:0 1px 6px rgba(0,0,0,.12);font-family:Pretendard,-apple-system,BlinkMacSystemFont,system-ui,Roboto,sans-serif}"
-                        "main{--z:%s;zoom:var(--z);max-width:none;margin:0}h1{font-size:calc(1.5rem/var(--z));line-height:1.35}"
-                        ".br-x span{background:var(--page);padding:0 4px;border-radius:2px;line-height:1.15}}"
+                        "body{word-break:keep-all;overflow-wrap:break-word}.sc-s{box-sizing:border-box}main{--z:%s;zoom:var(--z);max-width:none;margin:0}h1{font-size:calc(1.5rem/var(--z));line-height:1.35}"
+                        ".br-x span{background:var(--page);padding:0 4px;border-radius:2px;line-height:1.15}"
+                        # 막대는 눈금 비율 그대로(옆 글자에 밀려 줄지 않게), 글자는 오른쪽 여백에
+                        ".br-a,.br-x,.pn-b{flex-shrink:0;box-sizing:border-box}.br-tr{margin-right:56px}.pn-tr{padding-right:100px}"
+                        ".br-a.nab{position:relative;margin-right:calc(var(--c)*.62em + 10px)}.br-a.nab span{position:absolute;left:100%%;padding:0 0 0 6px;color:var(--brand)}"
+                        # 갈래선은 칸마다 한 줄씩
+                        ".tr-stem.tr-stem{flex:0 0 13px;align-self:center;height:2px;margin:0;border:0;background:var(--mid)}.tr-kids{padding-left:13px}.tr-k{position:relative}"
+                        ".tr-k:before,.tr-k:after{content:'';position:absolute;left:-14.5px;background:var(--mid)}.tr-k:before{top:calc(50%% - 1px);width:13px;height:2px}.tr-k:after{top:-5px;bottom:-5px;width:2px}"
+                        ".tr-k:first-child:after{top:50%%}.tr-k:last-child:after{bottom:50%%}.rc-in{justify-content:center}}"
                         "@media screen and (max-width:54em){body{margin:0 auto;padding:14px 12px}%s}</style></head>" % (ROOT, .753 / scale, scale, phone.replace("\n", "")), 1)
 
 
@@ -875,10 +1007,18 @@ def toc_card(at: str, no: str, name: str) -> str:
     return f'<a href="#{at}"><i>{no}</i> <b>{name}</b></a>'
 
 
+def foot_note(text: str) -> str:
+    """꼬리말에서 작성·전환 기록은 빼고, 법령 기준과 약칭 설명만 남긴다."""
+    text = swap(re.compile(r"검증표 ep\d\d(?:\((?:[^()]|\([^()]*\))*\))?"), "대본 검증표", text.replace("(검증표 ep02 대조)", ""))
+    return " / ".join(x for x in re.split(r"\s+/\s+", text) if not re.search(r"오르카|HTML 전환|신규 작성", x))
+
+
 def summary_page(page: str) -> str:
     """요약서 사본: 본문 영역과 옆으로 미는 상자를 키보드로 쓸 수 있게 한다. 상자 이름은 문항 번호로 구분한다."""
     page, n = re.subn(r"<body>(.*)</body>", r"<body><main>\1</main></body>", page, flags=re.S)
-    page = page.replace(" <small>()</small>", "")   # 근거가 비어 있는 괄호는 보이지 않게
+    page = re.sub(r'(<p class="?foot"?>)(.*?)(?=</p>)', lambda m: m[1] + foot_note(m[2]), page, flags=re.S)
+    page = re.sub(r'(<p class="?leg"?>)(.*?)(?=</p>)', lambda m: m[1] + re.sub(r'<i class="sy \w">[^<]*</i> [^<(]*[^<( ]', r'<span style="white-space:nowrap">\g<0></span>', m[2]), page, flags=re.S)
+    page = tidy(page).replace(" <small>()</small>", "")   # 근거가 비어 있는 괄호는 보이지 않게
     # 꼬리말의 날짜는 좁은 화면에서도 중간에서 나뉘지 않게
     page = re.sub(r'<p class="?foot"?>.*?</p>', lambda m: re.sub(r"\d{4}[.-]\d+[.-]\d+\.?", r'<span style="display:inline-block">\g<0></span>', m[0]), page, flags=re.S)
     page = re.sub(r"<table class=\"?cmp.*?</table>", label_cells, page, flags=re.S)
@@ -887,6 +1027,8 @@ def summary_page(page: str) -> str:
     need(len(heads) == 10, f"요약서 문항 {len(heads)}개")
     page = page.replace("<section>", toc + "<section>", 1).replace("</head>", TOC_CSS, 1)
     need('id="toc"' in page, "요약서 목차")
+    page = page.replace("전략환경영향평가항목등", "전략환경영향평가<wbr>항목등")
+    page = re.sub(r'(<span class="?h2t"?>[^<]*?)(PM-[\d.]+)', r'\1<span style="white-space:nowrap">\2</span>', page)
     parts = re.split(r"(<div class=\"?body\"?>)", page)
     for i in range(1, len(parts), 2):
         no = re.findall(r'id="q(\d+)"', parts[i - 1])
@@ -913,7 +1055,7 @@ def sheet_page(page: str) -> str:
     page = re.sub(r"<table\b.*?</table>", lambda m: f'<div class="t" data-region="표 {next(k)}">{m[0]}</div>', page, flags=re.S)
     # 좁은 화면과 큰 글자에서는 표만 옆으로 밀린다. 인쇄 모양은 그대로
     page = page.replace("</head>", "<style>@media screen{.t{overflow-x:auto}.sheet>*,.st>*,.d5b>*,.d5q>*{min-width:0}.sheet th,.sheet td{white-space:normal!important}.sheet{overflow-wrap:anywhere}"
-                        ".sheet th,.sheet td{overflow-wrap:break-word}.tb{flex-wrap:wrap}.tb div{min-width:max-content}.q h2{flex-wrap:wrap;column-gap:12px}.tg:focus-visible+.ui{outline:3px solid var(--brand)!important;outline-offset:2px}}</style></head>", 1).replace("</head>", TOC_CSS, 1)
+                        ".sheet th,.sheet td{overflow-wrap:break-word}.tb{flex-wrap:wrap}.tb div{min-width:max-content;padding-inline:4px}.q h2{flex-wrap:wrap;column-gap:12px}@media(max-width:640px){.flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.flow div:nth-child(3n+1):before{content:none}}.tg:focus-visible+.ui{outline:3px solid var(--brand)!important;outline-offset:2px}}</style></head>", 1).replace("</head>", TOC_CSS, 1)
     return readable_page(page.replace("<main>", "<main>" + h1 + toc, 1), 1.05)
 
 
@@ -927,7 +1069,9 @@ def link(target: str, label: str, at: str = "", tip: str = "") -> str:
 # 다른 문서를 가리키는 이름. 앞은 글 속 어디서나, 뒤는 표 칸 전체가 그 이름일 때만 링크로 바꾼다
 NAMES = {"학습계획 v4": "plan", "핵심카드 20장": "cards", "보강 5개 분야 핵심자료": "extra", "제1~28회_필기_출제지도": "exams",
          "환평_2주차_4과목_진단_문제지": "diag", "환평_2주차_4과목_진단_채점표": "diagkey", "100선_목차": "items",
-         "05_환경영향평가_답안뼈대카드": "cards", "환평_보강5개분야_핵심학습자료": "extra"}
+         "05_환경영향평가_답안뼈대카드": "cards", "환평_보강5개분야_핵심학습자료": "extra",
+         "제1~28회_기출_빈도분석": "trend", "환평_주차별_진도기록": "weeks", "환평_일일진도원장": "ledger", "60분판_첫주실행지": "sheet",
+         **{name: f"law{k}" for k, name in LAWCARD.items()}}
 CELLS = {"답안작성기준": "open=doc/answer", "과목 지도": "tab=materials", "100선 요약서": "open=doc/items",
          "보강 5개 분야": "open=doc/extra", "실행지": "open=doc/sheet"}
 
@@ -987,7 +1131,7 @@ TABLE = r"\[별표 ([\d의]+)\]"
 
 
 # 찾기에서 본문을 보지 않는 문서 — 대본(요약서와 같은 내용), 제목만 모은 목차, 기록, 쓰기 전에 보면 안 되는 답
-NO_FIND = re.compile(r"script|check|items$|start$|weeks$|ledger$|sheet$|diagkey$")
+NO_FIND = re.compile(r"script|check|items$|start$|weeks$|ledger$|sheet$|diagkey$|mock$")
 
 
 def find_rows(name: str, page: str) -> list[dict]:
@@ -1086,6 +1230,7 @@ def main() -> None:
         "compare": to_html(v.read(v.one("10-개념/환경영향평가제도/3종_평가_한눈비교.md"))),
         "diag": to_html(v.read(v.one("30-답안틀/환평_2주차_4과목_진단_문제지.md"))),
         "diagkey": to_html(v.read(v.one("30-답안틀/환평_2주차_4과목_진단_채점표.md"))),
+        "mock": to_html(v.read(v.one("00-Inbox/환평_읽기자료_PDF/Q6_3과목_보완모의_6문제.md"))),
         "trend": to_html(v.read(v.one("80-참고/*기출_빈도분석_*.md"))),
         "weeks": to_html(v.read(weeks_p).replace(*WEAK)), "ledger": to_html(v.read(v.one("90-일지/환평_일일진도원장.md"))),
         **scripts,
@@ -1098,11 +1243,8 @@ def main() -> None:
             if d:
                 pages[f"check{''.join(d.groups())}"] = to_html(v.read(p))
                 checks.append("-".join(d.groups()))
-    pdfs = out / "pdf"
-    pdfs.mkdir(exist_ok=True)
-    shutil.copy2(v.one("00-Inbox/환평_읽기자료_PDF/Q6_3과목_보완모의_6문제.pdf"), pdfs / "mock.pdf")
     # 파일 번호와 작업 꼬리표("08 …", "— 보강 A 답안카드 (1차 학습본)", "(보강 C)")는 화면에서 뺀다
-    laws = {k: re.sub(r"^\d+ | — 보강.*$| \(보강[^)]*\)$", "", re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1]) for k in law_ps}
+    laws = {k: re.sub(r"(?: 답안카드)? \(1차 학습본\)$", "", re.search(r"<title>(.+?)</title>", pages[f"law{k}"])[1]) for k in law_ps}
     extra = {int(n): plain(t) for n, t in re.findall(r'^## (\d+)\. (.+?)(?: — .+)?$', v.read(extra_p), re.M)}
     where = {
         "100선 ": {n: (f"open=sum/ep{i['ep']:02d}", f"q{n}", i["title"]) for n, i in items.items()},
@@ -1136,6 +1278,8 @@ def main() -> None:
                              r'\1<a class="r solo"\2', pages[name])
     # 긴 문서는 장마다 묶어, 화면 밖의 장은 다가갈 때 그리게 한다(DOC_CSS 의 .part)
     for name, page in pages.items():
+        if name != "sheet":
+            page = line_breaks(page)
         long = name != "sheet" and len(re.findall(r"<[a-z]", page)) > 1500
         (docs / f"{name}.html").write_text(split_parts(page) if long else page, encoding="utf-8")
     refs = [*start["prep"], *start["days"]]

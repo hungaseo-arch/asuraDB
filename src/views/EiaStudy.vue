@@ -278,17 +278,25 @@ function retry() {
   void load();
 }
 
+let turn = 0; // 겹쳐 부르면 마지막 것만 화면을 바꾼다
 async function load() {
+  const mine = ++turn;
   loading.value = true;
   error.value = null;
   void checkDay();
   try {
-    data.value = await loadEiaStudy();
+    const next = await loadEiaStudy();
+    if (mine === turn) data.value = next;
   } catch (e) {
-    error.value = errMsg(e); // 이미 보던 자료가 있으면 그대로 두고 알리기만 한다
+    if (mine === turn) error.value = errMsg(e); // 이미 보던 자료가 있으면 그대로 두고 알리기만 한다
   } finally {
-    loading.value = false;
+    if (mine === turn) loading.value = false;
   }
+}
+
+/** 인터넷이 돌아오면 못 받은 자료를 저절로 다시 받는다 */
+function again() {
+  if (error.value && !loading.value) void load();
 }
 
 /** 그리다가 난 오류는 빈 화면 대신 까닭과 「다시 시도」로 보인다. 단추를 누르다 난 오류는 화면을 그대로 둔다 */
@@ -313,6 +321,7 @@ onMounted(() => {
   window.addEventListener('focus', checkDay);
   document.addEventListener('visibilitychange', checkDay);
   window.addEventListener('asura:refresh', load);
+  window.addEventListener('online', again);
   window.addEventListener('storage', onStorage);
   window.addEventListener('popstate', onPop, true); // 라우터보다 먼저
   document.addEventListener('keydown', onKey);
@@ -328,6 +337,7 @@ onUnmounted(() => {
   window.removeEventListener('focus', checkDay);
   document.removeEventListener('visibilitychange', checkDay);
   window.removeEventListener('asura:refresh', load);
+  window.removeEventListener('online', again);
 });
 </script>
 

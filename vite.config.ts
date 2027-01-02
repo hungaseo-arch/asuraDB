@@ -20,7 +20,7 @@ function eiaStudyDev(): Plugin {
     configureServer(server) {
       server.middlewares.use('/asuraDB/__eia', (req, res) => {
         const name = (req.url ?? '').split('?')[0];
-        const allowed = name === '/study.json' || name === '/find.json' || /^\/((sum\/ep\d\d|doc\/\w+)\.html|pdf\/\w+\.pdf)$/.test(name);
+        const allowed = name === '/study.json' || name === '/find.json' || /^\/(sum\/ep\d\d|doc\/\w+)\.html$/.test(name);
         const file = path.join(dir, name);
         res.setHeader('Cache-Control', 'no-store');
         const site = req.headers['sec-fetch-site'];
@@ -29,7 +29,7 @@ function eiaStudyDev(): Plugin {
         if (!local) { res.statusCode = 403; res.end(); return; }
         if (!allowed || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
         res.setHeader('Content-Type', {
-          '.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8', '.pdf': 'application/pdf',
+          '.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8',
         }[path.extname(name)]!);
         fs.createReadStream(file).pipe(res);
       });

@@ -15,7 +15,7 @@ import { WORDS } from '@/components/eia/words';
 import { CARD, H2, OWN, SMALL_BTN, TEXT_BTN, chip, tie } from '@/components/eia/ui';
 import { refsText } from '@/components/eia/refs';
 import { cn } from '@/lib/utils';
-import { docHref, docUrl, shortDay, shortSubject, summaryHref, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
+import { docHref, shortDay, shortSubject, summaryHref, type EiaStudy, type MapRow } from '@/lib/eiaStudy';
 
 const props = defineProps<{ data: EiaStudy }>();
 /** 찾는 말 — 다른 탭에 다녀와도 남도록 부모가 갖고 있다 */
@@ -45,7 +45,7 @@ const GROUPS = computed(() => [
   { title: '비교·진단·모의', hint: '3종 평가 비교, 진단 문제와 채점표, 보완모의', list: [
     doc('compare', '3종 평가 한눈 비교', '전략 · 환경영향 · 소규모'), doc('trend', '기출 출제 빈도분석', '제1~28회'),
     doc('diag', '4과목 진단 문제지', '답 없음'), doc('diagkey', '4과목 진단 채점표', '답 포함, 쓴 뒤에 열기'),
-    { href: docUrl('pdf/mock'), label: '3과목 보완모의', what: 'PDF, 6문제' },
+    doc('mock', '3과목 보완모의', '6문제, 답 포함'),
   ] },
   { title: '계획·기록', hint: `학습계획, 진도 기록${props.data.checks.length ? `, 주간점검 ${props.data.checks.length}건` : ''}`, list: [
     doc('plan', '학습계획', '6단계 전체'), doc('weeks', '주차별 진도기록', '주마다 진도율'), doc('ledger', '일일 진도원장', '날마다 한 일'),

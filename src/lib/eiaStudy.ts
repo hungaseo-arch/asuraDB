@@ -94,7 +94,9 @@ export class EiaFileError extends Error {
   constructor(readonly kind: 'missing' | 'network' | 'server' | 'auth' | 'broken') {
     super({
       missing: '없는 문서입니다. 자료 탭에서 다시 골라 주세요.',
-      network: '인터넷 연결을 확인한 뒤 다시 시도해 주세요.',
+      network: navigator.onLine
+        ? '자료를 받는 중에 연결이 끊겼습니다. 「다시 시도」를 눌러 주세요.'
+        : '인터넷이 끊겨 있습니다. 다시 연결되면 저절로 불러옵니다.',
       server: '자료 서버가 잠시 답하지 않습니다. 인터넷 연결은 괜찮으니 1~2분 뒤 다시 시도해 주세요.',
       broken: '자료 파일이 잘못되었습니다. 다시 시도해도 같으면 자료를 새로 올려야 합니다. 적어 둔 기록은 그대로 있습니다.',
       auth: '로그인 시간이 지났을 수 있습니다. 로그아웃한 뒤 다시 로그인해 주세요.',
@@ -112,7 +114,22 @@ function storageError(e: unknown): EiaFileError {
 
 /** 자료 파일 하나를 읽는다 — 개발 서버는 로컬 사본, 배포본은 비공개 버킷(읽기 권한은 RLS 가 판정). */
 async function readFile(name: string, seconds = 20): Promise<string> {
-  return inTime(download(name), seconds);
+  const stop = new AbortController();
+  // 제한 시간이 지나면 받던 것과 남은 재시도를 함께 멈춘다. 화면에는 inTime 의 통신 오류만 간다
+  return inTime(steady(() => download(name, stop.signal), stop.signal), seconds).finally(() => stop.abort());
+}
+
+/** 잠깐 끊긴 것은 알리지 않고 1초, 3초 뒤 다시 받는다. 인터넷이 끊겼으면 바로 알린다 */
+async function steady<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (const wait of [1000, 3000]) {
+    try { return await work(); } catch (e) {
+      const passing = e instanceof EiaFileError && (e.kind === 'network' || e.kind === 'server');
+      if (!passing || !navigator.onLine) throw e;
+      await new Promise(done => setTimeout(done, wait));
+      if (signal.aborted) throw e;
+    }
+  }
+  return work();
 }
 
 /** 연결은 됐는데 답이 오지 않는 망에서 끝없이 기다리지 않도록 통신 오류로 넘긴다 */
@@ -122,17 +139,21 @@ function inTime<T>(work: Promise<T>, seconds: number): Promise<T> {
   return Promise.race([work, late]).finally(() => window.clearTimeout(timer));
 }
 
-async function download(name: string): Promise<string> {
-  if (import.meta.env.DEV) {
-    const res = await fetch(`${DEV_BASE}/${name}`).catch(() => null);
-    if (!res) throw new EiaFileError('network');
-    if (res.status >= 500) throw new EiaFileError('server');
-    if (!res.ok) throw new EiaFileError('missing');
-    return res.text();
+async function download(name: string, signal: AbortSignal): Promise<string> {
+  try {
+    if (import.meta.env.DEV) {
+      const res = await fetch(`${DEV_BASE}/${name}`, { signal });
+      if (res.status >= 500) throw new EiaFileError('server');
+      if (!res.ok) throw new EiaFileError('missing');
+      return await res.text();
+    }
+    const { data, error } = await supabase.storage.from(BUCKET).download(name, {}, { signal });
+    if (error || !data) throw storageError(error);
+    return await data.text();
+  } catch (e) {
+    // 본문을 받다가 끊기면 TypeError 가 그대로 온다. 이것도 통신 오류다
+    throw e instanceof EiaFileError ? e : new EiaFileError('network');
   }
-  const { data, error } = await supabase.storage.from(BUCKET).download(name);
-  if (error || !data) throw storageError(error);
-  return data.text();
 }
 
 export async function loadEiaStudy(): Promise<EiaStudy> {
@@ -156,14 +177,6 @@ export function loadFind(): Promise<FindRow[]> {
   return findRows;
 }
 
-/** PDF 처럼 브라우저가 바로 여는 파일의 주소. 배포본은 6시간 동안만 쓸 수 있는 서명 주소다. */
-export async function fileUrl(name: string): Promise<string> {
-  if (import.meta.env.DEV) return `${DEV_BASE}/${name}`;
-  const { data, error } = await inTime(supabase.storage.from(BUCKET).createSignedUrl(name, 6 * 3600), 20);
-  if (error || !data) throw storageError(error);
-  return data.signedUrl;
-}
-
 // ── 문서 ── 새 탭의 주소가 곧 문서 주소라 새로고침·뒤로 가기·주소 공유가 된다(화면은 views/EiaDoc.vue).
 const DOC = /^(doc|sum)\/\w+$/;
 export const docUrl = (name: string, anchor?: string) => `#/eia-doc?open=${name}${anchor ? `&at=${anchor}` : ''}`;
@@ -173,8 +186,6 @@ export const docHref = (name: string, anchor?: string) => docUrl(`doc/${name}`, 
 
 /** 요약서. no 를 주면 그 문항 위치로 연다. */
 export const summaryHref = (ep: string, no?: number) => docUrl(`sum/${ep}`, no ? `q${no}` : undefined);
-
-export const isPdf = (name: unknown): boolean => typeof name === 'string' && /^pdf\/\w+$/.test(name);
 
 /** 문서 HTML. 문서 속 'eia:' 링크(빌더의 link())는 이 앱의 주소로 바꾼다. */
 export async function loadDoc(name: unknown): Promise<string> {

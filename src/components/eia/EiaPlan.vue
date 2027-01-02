@@ -20,12 +20,17 @@ type When = 'past' | 'now' | 'next';
 const when = (from: string, to: string): When => (to < props.today ? 'past' : from <= props.today ? 'now' : 'next');
 const nextEvent = computed(() => plan.value.events.find(e => e.days[e.days.length - 1] >= props.today));
 
-/** 막대를 누르면 아래 그 단계를 펴고 초점을 옮긴다 */
-async function showPhase(no: number) {
-  const el = document.getElementById(`eia-phase-${no}`) as HTMLDetailsElement;
-  el.open = true;
+// 펼친 단계 — 막대와 카드가 같이 쓴다. 처음에는 0단계만 펼쳐 둔다(사용자 지정)
+const phases = ref(new Set([0]));
+/** 카드 머리를 눌러 여닫은 것도 막대에 비춘다 */
+function syncPhase(no: number, e: Event) {
+  if ((e.target as HTMLDetailsElement).open) phases.value.add(no); else phases.value.delete(no);
+}
+async function togglePhase(no: number) {
+  if (phases.value.delete(no)) return;
+  phases.value.add(no);
   await nextTick();
-  el.querySelector('summary')?.focus();
+  document.getElementById(`eia-phase-${no}`)?.scrollIntoView({ block: 'nearest' });
 }
 
 // 오늘이나 다음 공부일을 펼쳐 둔다
@@ -44,40 +49,44 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
 
 <template>
   <div class="space-y-4">
-    <section :class="CARD">
-      <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 :class="H2">6단계 · {{ plan.span.hours }}시간</h2>
-        <EiaLink :href="docHref('plan')">계획 원문</EiaLink>
+    <!-- 단계 그래프는 단계 카드를 보는 동안 위에 붙어 있고, 막대를 누르면 그 단계가 열리고 닫힌다 -->
+    <section class="space-y-2">
+      <div class="z-10 bg-background [@media(min-height:30rem)]:sticky [@media(min-height:30rem)]:top-0">
+        <div :class="CARD">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-2">
+            <h2 :class="H2">6단계 · {{ plan.span.hours }}시간</h2>
+            <EiaLink :href="docHref('plan')">계획 원문</EiaLink>
+          </div>
+          <!-- 막대 길이 = 배정 시간 -->
+          <div class="mt-3 flex flex-wrap gap-0.5 max-[22rem]:-mx-2 max-[22rem]:gap-px sm:gap-1" role="group" aria-label="단계별 배정 시간">
+            <button
+              v-for="p in plan.phases" :key="p.no" :style="{ flex: `${p.hours} 1 0` }" type="button" :aria-label="`${p.no}단계 ${p.hours}시간, ${p.name}`" :title="`${p.no}단계 ${p.name}`"
+              :aria-expanded="phases.has(p.no)" :aria-controls="`eia-phase-${p.no}`" @click="togglePhase(p.no)"
+              :class="cn('flex min-h-11 min-w-11 flex-col items-center rounded-md border py-1.5 text-center text-xs transition-colors hover:border-primary sm:min-w-20',
+                         when(p.from, p.to) === 'now' ? 'border-primary bg-primary font-semibold text-primary-foreground'
+                         : when(p.from, p.to) === 'past' ? 'border-transparent bg-secondary text-muted-foreground' : 'border-transparent bg-primary-soft text-primary-soft-foreground',
+                         phases.has(p.no) && 'border-primary')"
+            >
+              <span>{{ p.no }}단계</span>
+              <span class="tabular-nums">{{ p.hours }}<span class="sm:hidden">h</span><span class="max-sm:hidden">시간</span></span>
+              <ChevronDown :class="cn('size-3.5 transition-transform', phases.has(p.no) && 'rotate-180')" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       </div>
-      <!-- 막대 길이 = 배정 시간 -->
-      <div class="mt-3 hidden gap-1 sm:flex" role="group" aria-label="단계별 배정 시간">
-        <button
-          v-for="p in plan.phases" :key="p.no" :style="{ flex: `${p.hours} 1 0` }" type="button" :aria-label="`${p.no}단계 ${p.hours}시간, ${p.name} 내용 보기`" :title="`${p.no}단계 ${p.name}`" @click="showPhase(p.no)"
-          :class="cn('min-h-11 min-w-20 rounded-md border px-1.5 py-1.5 text-center text-xs transition-colors hover:border-primary',
-                     when(p.from, p.to) === 'now' ? 'border-primary bg-primary font-semibold text-primary-foreground'
-                     : when(p.from, p.to) === 'past' ? 'border-transparent bg-secondary text-muted-foreground' : 'border-transparent bg-primary-soft text-primary-soft-foreground')"
-        ><span class="block">{{ p.no }}단계</span> <span class="block tabular-nums">{{ p.hours }}시간</span></button>
-      </div>
-      <!-- 처음에는 0단계만 펼쳐 둔다(사용자 지정) -->
-      <ol class="mt-3 divide-y divide-border">
-        <li v-for="p in plan.phases" :key="p.no">
-          <details :id="`eia-phase-${p.no}`" :open="p.no === 0" class="group/phase text-sm">
-            <summary class="flex cursor-pointer list-none items-center gap-3 my-1 rounded-lg px-4 py-3 transition-colors hover:bg-secondary [&::-webkit-details-marker]:hidden">
-              <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <span class="font-semibold">{{ p.no }}단계 {{ p.name }}</span>
-                <span class="tabular-nums text-muted-foreground">{{ shortDay(p.from) }} ~ {{ shortDay(p.to) }}<span class="sm:hidden"> · {{ p.hours }}시간</span></span>
-                <Badge v-if="when(p.from, p.to) === 'now'" variant="info">진행 중</Badge>
-                <span v-else-if="when(p.from, p.to) === 'past'" class="text-muted-foreground">지남</span>
-              </span>
-              <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform group-open/phase:rotate-180" aria-hidden="true" />
-            </summary>
-            <ul class="max-w-[75ch] list-disc space-y-1 pb-3 pl-9 pr-4">
-              <li v-for="b in p.body" :key="b">{{ b }}</li>
-            </ul>
-            <p v-if="p.body.some(b => b.includes('핵심카드 20장'))" class="pb-3 pl-9"><EiaLink :href="docHref('cards')">핵심카드 20장</EiaLink></p>
-          </details>
-        </li>
-      </ol>
+      <!-- 거꾸로 Tab 할 때 초점이 위에 붙은 막대 뒤로 숨지 않게 안쪽에도 여백을 준다 -->
+      <EiaFold
+        v-for="p in plan.phases" :id="`eia-phase-${p.no}`" :key="p.no" :title="`${p.no}단계 ${p.name}`" :hint="`${shortDay(p.from)} ~ ${shortDay(p.to)} · ${p.hours}시간`"
+        :open="phases.has(p.no)" class="scroll-mt-44 text-sm [&_:is(a,button,summary)]:scroll-mt-44" @toggle="syncPhase(p.no, $event)"
+      >
+        <template v-if="when(p.from, p.to) !== 'next'" #badge>
+          <Badge v-if="when(p.from, p.to) === 'now'" variant="info">진행 중</Badge><template v-else>· 지남</template>
+        </template>
+        <ul class="max-w-[75ch] list-disc space-y-1 pl-5">
+          <li v-for="b in p.body" :key="b">{{ b }}</li>
+        </ul>
+        <p v-if="p.body.some(b => b.includes('핵심카드 20장'))" class="mt-3 pl-5"><EiaLink :href="docHref('cards')">핵심카드 20장</EiaLink></p>
+      </EiaFold>
     </section>
 
     <EiaFold title="모의·점검과 목표 점수" :hint="nextEvent ? `다음 ${eventDays(nextEvent)} ${nextEvent.label}` : '모두 마침'">
@@ -117,16 +126,19 @@ const dDay = (d: string) => { const n = daysBetween(props.today, d); return n > 
 
     <EiaFold title="날짜별 볼 자료 제안" :hint="nextDay ? `${nextDay.date === today ? '오늘' : '다음'} ${shortDay(nextDay.date)} ${nextDay.subject} · ${refsText(data, nextDay)}` : '모두 지남'">
       <ul class="divide-y divide-border text-sm">
-        <li v-for="d in data.start.days" :key="d.date" :class="d.date < today && 'text-muted-foreground'">
-          <button type="button" class="flex w-full items-center gap-3 rounded-lg px-4 py-2.5 text-left transition-colors hover:bg-secondary pointer-coarse:min-h-11" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
-            <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
-              <span class="w-20 tabular-nums">{{ shortDay(d.date) }}</span><b class="min-w-12 font-semibold">{{ d.subject }}</b><span class="min-w-0 wrap-anywhere">{{ refsText(data, d) }}</span>
-            </span>
-            <ChevronDown :class="cn('size-4 shrink-0 text-muted-foreground transition-transform', opened === d.date && 'rotate-180')" aria-hidden="true" />
-          </button>
-          <div v-if="opened === d.date" class="mb-3 rounded-lg bg-secondary px-3 pb-1 text-foreground">
-            <EiaRefs :data="data" :refs="d" />
-            <button type="button" :class="SMALL_BTN" @click="$emit('date', d.date)">{{ shortDay(d.date) }} 화면 열기</button>
+        <li v-for="d in data.start.days" :key="d.date" :class="cn('py-1', d.date < today && 'text-muted-foreground')">
+          <div :class="cn('rounded-lg', opened === d.date && 'bg-secondary')">
+            <button type="button" class="flex w-full items-center gap-3 rounded-lg px-4 py-2.5 text-left transition-colors hover:bg-secondary pointer-coarse:min-h-11" :aria-expanded="opened === d.date" @click="opened = opened === d.date ? '' : d.date">
+              <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
+                <span class="w-20 tabular-nums">{{ shortDay(d.date) }}</span><b class="min-w-12 font-semibold">{{ d.subject }}</b><span v-if="opened !== d.date" class="min-w-0 wrap-anywhere">{{ refsText(data, d) }}</span>
+              </span>
+              <ChevronDown :class="cn('size-4 shrink-0 text-muted-foreground transition-transform', opened === d.date && 'rotate-180')" aria-hidden="true" />
+            </button>
+            <!-- 종류 이름은 날짜와, 자료 이름은 과목과 왼쪽 끝을 맞춘다 -->
+            <div v-if="opened === d.date" class="px-4 pb-4 text-foreground">
+              <EiaRefs :data="data" :refs="d" class="border-y border-border" />
+              <button type="button" :class="SMALL_BTN" class="mt-4 sm:ml-23" @click="$emit('date', d.date)">{{ shortDay(d.date) }} 화면 열기</button>
+            </div>
           </div>
         </li>
       </ul>
